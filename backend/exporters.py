@@ -10,6 +10,7 @@ from xml.dom import minidom
 
 from backend.engine.layout import export_layout_dxf
 from backend.engine.schematic import export_dxf
+from backend.i18n import tr
 from backend.models import ComputedDesign
 
 
@@ -222,28 +223,58 @@ def export_fat_checklist_md(design: ComputedDesign) -> str:
     p = design.project
     s = design.power_summary
     lines = [
-        f"# FAT / SAT 제어반 시운전 체크시트 — {p.name}",
+        tr(f"# FAT / SAT 제어반 시운전 체크시트 — {p.name}", f"# FAT / SAT Control Panel Commissioning Checklist — {p.name}"),
         "",
-        f"- **프로젝트 ID**: `{p.id}` | **고객사**: {p.client}",
-        f"- **적용 규격**: `{p.settings.standard_profile}` | **주전원**: `{p.settings.power_system}`",
-        f"- **선정 주 차단기**: `{s.main_breaker_part}` ({s.main_breaker_rating_a}AT) | **SMPS**: `{s.smps_selected_part}` ({s.smps_capacity_a}A)",
-        f"- **외함 / 냉각**: `{s.enclosure_part}` ({s.enclosure_size_mm}) / {s.cooling_solution}",
+        tr(
+            f"- **프로젝트 ID**: `{p.id}` | **고객사**: {p.client}",
+            f"- **Project ID**: `{p.id}` | **Client**: {p.client}",
+        ),
+        tr(
+            f"- **적용 규격**: `{p.settings.standard_profile}` | **주전원**: `{p.settings.power_system}`",
+            f"- **Applied standard**: `{p.settings.standard_profile}` | **Main supply**: `{p.settings.power_system}`",
+        ),
+        tr(
+            f"- **선정 주 차단기**: `{s.main_breaker_part}` ({s.main_breaker_rating_a}AT) | **SMPS**: `{s.smps_selected_part}` ({s.smps_capacity_a}A)",
+            f"- **Selected main breaker**: `{s.main_breaker_part}` ({s.main_breaker_rating_a} AT) | **Power supply**: `{s.smps_selected_part}` ({s.smps_capacity_a} A)",
+        ),
+        tr(
+            f"- **외함 / 냉각**: `{s.enclosure_part}` ({s.enclosure_size_mm}) / {s.cooling_solution}",
+            f"- **Enclosure / cooling**: `{s.enclosure_part}` ({s.enclosure_size_mm}) / {s.cooling_solution}",
+        ),
         "",
-        "## 1. 전원 및 안전 사전 점검 (Power-On & Safety Check)",
-        "- [ ] 주전원 L1-L2-L3 상간 절연저항 측정 (500V DC 메거, 1MΩ 이상)",
-        "- [ ] PE 보호접지 연속성 확인 (외함 도어, 중판, 모터 프레임 0.1Ω 이하)",
-        f"- [ ] 주 차단기 `-Q0 ({s.main_breaker_part})` 투입 및 상회전 방향 확인",
-        f"- [ ] SMPS `-G1 ({s.smps_selected_part})` 무부하/부하 출력 DC 24.0V ± 2% 확인",
-        "- [ ] 비상정지(E-Stop) 동작 시 안전 릴레이 `-K_SAF1` 및 이중화 접촉기 즉시 차단 확인",
+        tr("## 1. 전원 및 안전 사전 점검 (Power-On & Safety Check)", "## 1. Power-On & Safety Pre-Check"),
+        tr(
+            "- [ ] 주전원 L1-L2-L3 상간 절연저항 측정 (500V DC 메거, 1MΩ 이상)",
+            "- [ ] Measure phase-to-phase insulation resistance L1-L2-L3 (500 VDC megger, ≥ 1 MΩ)",
+        ),
+        tr(
+            "- [ ] PE 보호접지 연속성 확인 (외함 도어, 중판, 모터 프레임 0.1Ω 이하)",
+            "- [ ] Verify PE protective-earth continuity (enclosure door, mounting plate, motor frames ≤ 0.1 Ω)",
+        ),
+        tr(
+            f"- [ ] 주 차단기 `-Q0 ({s.main_breaker_part})` 투입 및 상회전 방향 확인",
+            f"- [ ] Close main breaker `-Q0 ({s.main_breaker_part})` and verify phase rotation",
+        ),
+        tr(
+            f"- [ ] SMPS `-G1 ({s.smps_selected_part})` 무부하/부하 출력 DC 24.0V ± 2% 확인",
+            f"- [ ] Verify power supply `-G1 ({s.smps_selected_part})` output 24.0 VDC ± 2% at no load and full load",
+        ),
+        tr(
+            "- [ ] 비상정지(E-Stop) 동작 시 안전 릴레이 `-K_SAF1` 및 이중화 접촉기 즉시 차단 확인",
+            "- [ ] Verify that actuating the E-Stop immediately de-energizes safety relay `-K_SAF1` and the redundant contactors",
+        ),
         "",
-        "## 2. PLC I/O 포인트별 루프 테스트 (I/O Loop Check)",
-        "| 체크 | 구분 | PLC 주소 | 단자번호 | 와이어 | 기기 태그 | 신호명 |",
+        tr("## 2. PLC I/O 포인트별 루프 테스트 (I/O Loop Check)", "## 2. PLC I/O Point-by-Point Loop Check"),
+        tr(
+            "| 체크 | 구분 | PLC 주소 | 단자번호 | 와이어 | 기기 태그 | 신호명 |",
+            "| Check | Type | PLC Address | Terminal | Wire | Device Tag | Signal |",
+        ),
         "| :---: | :---: | :--- | :--- | :--- | :--- | :--- |",
     ]
     for ch in design.plc_channels:
         lines.append(f"| [ ] | {ch.io_type} | `{ch.plc_address}` | `{ch.terminal_tag}` | `{ch.wire_number}` | {ch.unit_tag} | {ch.signal_name} |")
 
-    lines.extend(["", "## 3. 자동 검도(ERC/DRC) 요약"])
+    lines.extend(["", tr("## 3. 자동 검도(ERC/DRC) 요약", "## 3. Automated Design Check (ERC/DRC) Summary")])
     for r in design.rule_checks:
         lines.append(f"- **[{r.severity}] {r.rule_id} ({r.standard_ref})** — {r.title}: {r.detail}")
     return "\n".join(lines) + "\n"

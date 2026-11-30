@@ -6,6 +6,7 @@ import re
 import uuid
 
 from backend.engine.llm_gateway import call_llm_json
+from backend.i18n import tr
 from backend.models import (
     ComputedDesign,
     CopilotParseRequest,
@@ -13,6 +14,7 @@ from backend.models import (
     InterlockResponse,
     InterlockRule,
     LlmConfig,
+    MAX_LOAD_QUANTITY,
     LoadUnit,
     Project,
     ProjectSettings,
@@ -54,10 +56,10 @@ def _try_llm_parse_spec(req: CopilotParseRequest, cfg: LlmConfig) -> CopilotPars
                 LoadUnit(
                     id=f"llm_{uuid.uuid4().hex[:6]}",
                     tag=str(item.get("tag") or f"UNIT_{idx:02d}")[:18],
-                    name=str(item.get("name") or f"부하 #{idx}")[:48],
+                    name=str(item.get("name") or tr(f"부하 #{idx}", f"Load #{idx}"))[:48],
                     load_type=ltype,
                     power_kw=max(0.0, float(item.get("power_kw") or 0.0)),
-                    quantity=max(1, int(item.get("quantity") or 1)),
+                    quantity=min(MAX_LOAD_QUANTITY, max(1, int(item.get("quantity") or 1))),
                     voltage=int(item.get("voltage") or (24 if ltype in ("solenoid_group", "sensor_group", "safety_circuit") else 380)),
                     phases=int(item.get("phases") if item.get("phases") is not None else (0 if ltype in ("solenoid_group", "sensor_group", "safety_circuit") else 3)),
                     safety_level=item.get("safety_level") if ltype == "safety_circuit" else None,
@@ -81,9 +83,9 @@ def _try_llm_parse_spec(req: CopilotParseRequest, cfg: LlmConfig) -> CopilotPars
 
     project = Project(
         id=f"PRJ-{uuid.uuid4().hex[:6].upper()}",
-        name=req.project_name or "LLM RFP 분석 제어반 프로젝트",
+        name=req.project_name or tr("LLM RFP 분석 제어반 프로젝트", "LLM RFP Analysis Control Panel Project"),
         client=f"AI Copilot ({engine_label})",
-        description=f"원본 사양: {req.prompt[:180]}",
+        description=tr(f"원본 사양: {req.prompt[:180]}", f"Original spec: {req.prompt[:180]}"),
         settings=ProjectSettings(
             power_system=power_sys,
             preferred_vendor=pref_vendor,
@@ -91,7 +93,7 @@ def _try_llm_parse_spec(req: CopilotParseRequest, cfg: LlmConfig) -> CopilotPars
         ),
         loads=loads,
     )
-    notes = [str(n) for n in data.get("notes", [])] or [f"{engine_label}으로 {len(loads)}개 기능 유닛 추출 완료"]
+    notes = [str(n) for n in data.get("notes", [])] or [tr(f"{engine_label}으로 {len(loads)}개 기능 유닛 추출 완료", f"Extracted {len(loads)} functional units with {engine_label}")]
     return CopilotParseResponse(
         suggested_project=project,
         extracted_notes=notes,
@@ -112,18 +114,18 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
     sys_p = 3
     if "480v" in lower or "480 v" in lower or "ul 508" in lower or "ul508" in lower:
         power_sys, sys_v, sys_p = "3P_480V_60Hz", 480, 3
-        notes.append("Power System detected: 3P 480V 60Hz (UL 508A)")
+        notes.append(tr("전원 계통 감지: 3상 480V 60Hz (UL 508A)", "Power system detected: 3P 480V 60Hz (UL 508A)"))
     elif "440v" in lower or "440 v" in lower:
         power_sys, sys_v, sys_p = "3P_440V_60Hz", 440, 3
-        notes.append("Power System detected: 3P 440V 60Hz")
+        notes.append(tr("전원 계통 감지: 3상 440V 60Hz", "Power system detected: 3P 440V 60Hz"))
     elif ("단상" in text or "1p" in lower) and "220" in lower:
         power_sys, sys_v, sys_p = "1P_220V_60Hz", 220, 1
-        notes.append("Power System detected: 1P 220V 60Hz")
+        notes.append(tr("전원 계통 감지: 단상 220V 60Hz", "Power system detected: 1P 220V 60Hz"))
     elif "220v" in lower and ("3상" in text or "3p" in lower):
         power_sys, sys_v, sys_p = "3P_220V_60Hz", 220, 3
-        notes.append("Power System detected: 3P 220V 60Hz")
+        notes.append(tr("전원 계통 감지: 3상 220V 60Hz", "Power system detected: 3P 220V 60Hz"))
     else:
-        notes.append("Power System default/detected: 3P 380V 60Hz")
+        notes.append(tr("전원 계통 기본값/감지: 3상 380V 60Hz", "Power system default/detected: 3P 380V 60Hz"))
 
     preferred_vendor = req.preferred_vendor or "LS Electric"
     plc_vendor = req.plc_vendor or "Mitsubishi Electric"
@@ -164,7 +166,7 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
     def _parse_qty(clause: str, default_qty: int = 1) -> int:
         m = re.search(r"(\d+)\s*(?:대|축|개소|개|점|ea|units?|axes?)", clause, re.IGNORECASE)
         if m:
-            return max(1, int(m.group(1)))
+            return min(MAX_LOAD_QUANTITY, max(1, int(m.group(1))))
         return default_qty
 
     clauses = [c.strip() for c in re.split(r"[,;\n•·]+", text) if c.strip()]
@@ -180,7 +182,7 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                 LoadUnit(
                     id=f"u_{uuid.uuid4().hex[:6]}",
                     tag="SAFETY_01",
-                    name="비상정지 및 안전 인터록 회로",
+                    name=tr("비상정지 및 안전 인터록 회로", "E-Stop & Safety Interlock Circuit"),
                     load_type="safety_circuit",
                     power_kw=0.0,
                     quantity=qty,
@@ -190,14 +192,18 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                 )
             )
             safety_added = True
-            notes.append(f"안전 회로 추출: 비상정지 {qty}개소 ({lvl} 등급)")
+            notes.append(tr(f"안전 회로 추출: 비상정지 {qty}개소 ({lvl} 등급)", f"Safety circuit extracted: {qty} E-Stop locations ({lvl})"))
 
         elif any(k in cl for k in ["인버터", "컨베이어", "vfd", "inverter", "conveyor"]):
             kw = _parse_power_kw(clause, 1.5)
             qty = _parse_qty(clause, 2)
             n = idx_counters["inv"]
             idx_counters["inv"] += 1
-            label = "컨베이어 인버터 모터" if ("컨베이어" in clause or "conveyor" in cl) else f"인버터 구동 모터 #{n}"
+            label = (
+                tr("컨베이어 인버터 모터", "Conveyor Inverter Motor")
+                if ("컨베이어" in clause or "conveyor" in cl)
+                else tr(f"인버터 구동 모터 #{n}", f"Inverter-Driven Motor #{n}")
+            )
             loads.append(
                 LoadUnit(
                     id=f"u_{uuid.uuid4().hex[:6]}",
@@ -211,14 +217,19 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                     cable_length_m=20.0,
                 )
             )
-            notes.append(f"인버터 부하 추출: {label} {kw}kW × {qty}대")
+            notes.append(tr(f"인버터 부하 추출: {label} {kw}kW × {qty}대", f"Inverter load extracted: {label} {kw} kW × {qty}"))
 
         elif any(k in cl for k in ["서보", "servo", "로봇", "리프트", "갠트리", "축"]):
             kw = _parse_power_kw(clause, 0.75)
             qty = _parse_qty(clause, 2)
             n = idx_counters["srv"]
             idx_counters["srv"] += 1
-            label = "리프트 서보 축" if "리프트" in clause else ("갠트리 서보 축" if "갠트리" in clause else f"AC 서보 구동 축 #{n}")
+            if "리프트" in clause or "lift" in cl:
+                label = tr("리프트 서보 축", "Lift Servo Axis")
+            elif "갠트리" in clause or "gantry" in cl:
+                label = tr("갠트리 서보 축", "Gantry Servo Axis")
+            else:
+                label = tr(f"AC 서보 구동 축 #{n}", f"AC Servo Axis #{n}")
             loads.append(
                 LoadUnit(
                     id=f"u_{uuid.uuid4().hex[:6]}",
@@ -232,7 +243,7 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                     cable_length_m=15.0,
                 )
             )
-            notes.append(f"서보 부하 추출: {label} {kw}kW × {qty}축")
+            notes.append(tr(f"서보 부하 추출: {label} {kw}kW × {qty}축", f"Servo load extracted: {label} {kw} kW × {qty} axes"))
 
         elif any(k in cl for k in ["히터", "건조", "예열", "heater", "oven"]):
             kw = _parse_power_kw(clause, 3.0)
@@ -243,7 +254,7 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                 LoadUnit(
                     id=f"u_{uuid.uuid4().hex[:6]}",
                     tag=f"HTR_{n:02d}",
-                    name=f"공정 히터 존 #{n}",
+                    name=tr(f"공정 히터 존 #{n}", f"Process Heater Zone #{n}"),
                     load_type="heater",
                     power_kw=kw,
                     quantity=qty,
@@ -253,14 +264,19 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                     efficiency=1.0,
                 )
             )
-            notes.append(f"히터 부하 추출: {kw}kW × {qty}대")
+            notes.append(tr(f"히터 부하 추출: {kw}kW × {qty}대", f"Heater load extracted: {kw} kW × {qty}"))
 
         elif any(k in cl for k in ["모터", "펌프", "블로워", "팬", "motor", "pump", "blower"]):
             kw = _parse_power_kw(clause, 2.2)
             qty = _parse_qty(clause, 1)
             n = idx_counters["dol"]
             idx_counters["dol"] += 1
-            label = "순환 펌프 모터" if ("펌프" in clause or "pump" in cl) else ("집진 블로워 모터" if ("블로워" in clause or "blower" in cl) else f"직입 구동 모터 #{n}")
+            if "펌프" in clause or "pump" in cl:
+                label = tr("순환 펌프 모터", "Circulation Pump Motor")
+            elif "블로워" in clause or "blower" in cl:
+                label = tr("집진 블로워 모터", "Dust Collector Blower Motor")
+            else:
+                label = tr(f"직입 구동 모터 #{n}", f"DOL Motor #{n}")
             loads.append(
                 LoadUnit(
                     id=f"u_{uuid.uuid4().hex[:6]}",
@@ -274,7 +290,7 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                     cable_length_m=18.0,
                 )
             )
-            notes.append(f"직입 모터 추출: {label} {kw}kW × {qty}대")
+            notes.append(tr(f"직입 모터 추출: {label} {kw}kW × {qty}대", f"DOL motor extracted: {label} {kw} kW × {qty}"))
 
         elif any(k in cl for k in ["솔레노이드", "밸브", "실린더", "solenoid", "valve"]):
             qty = _parse_qty(clause, 8)
@@ -284,7 +300,7 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                 LoadUnit(
                     id=f"u_{uuid.uuid4().hex[:6]}",
                     tag=f"SOL_{n:02d}",
-                    name="공압 실린더 솔레노이드 그룹",
+                    name=tr("공압 실린더 솔레노이드 그룹", "Pneumatic Cylinder Solenoid Group"),
                     load_type="solenoid_group",
                     power_kw=0.0,
                     quantity=qty,
@@ -292,7 +308,7 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                     phases=0,
                 )
             )
-            notes.append(f"솔레노이드 밸브 그룹 추출: {qty}개 (DC 24V)")
+            notes.append(tr(f"솔레노이드 밸브 그룹 추출: {qty}개 (DC 24V)", f"Solenoid valve group extracted: {qty} pcs (24 VDC)"))
 
         elif any(k in cl for k in ["센서", "근접", "광전", "sensor", "limit"]):
             qty = _parse_qty(clause, 16)
@@ -302,7 +318,7 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                 LoadUnit(
                     id=f"u_{uuid.uuid4().hex[:6]}",
                     tag=f"SEN_{n:02d}",
-                    name="현장 감지 센서 그룹",
+                    name=tr("현장 감지 센서 그룹", "Field Sensor Group"),
                     load_type="sensor_group",
                     power_kw=0.0,
                     quantity=qty,
@@ -310,23 +326,26 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                     phases=0,
                 )
             )
-            notes.append(f"센서 그룹 추출: {qty}점 (DC 24V)")
+            notes.append(tr(f"센서 그룹 추출: {qty}점 (DC 24V)", f"Sensor group extracted: {qty} points (24 VDC)"))
 
     if not loads:
         loads = [
-            LoadUnit(id="u_def1", tag="CONV_01", name="메인 컨베이어 인버터 모터", load_type="motor_inv", power_kw=1.5, quantity=2, voltage=sys_v, phases=sys_p),
-            LoadUnit(id="u_def2", tag="SRV_01", name="이송 서보 축", load_type="servo", power_kw=0.75, quantity=2, voltage=220, phases=1),
-            LoadUnit(id="u_def3", tag="SOL_01", name="공압 솔레노이드 밸브", load_type="solenoid_group", quantity=8, voltage=24, phases=0),
-            LoadUnit(id="u_def4", tag="SEN_01", name="근접/광전 센서", load_type="sensor_group", quantity=12, voltage=24, phases=0),
+            LoadUnit(id="u_def1", tag="CONV_01", name=tr("메인 컨베이어 인버터 모터", "Main Conveyor Inverter Motor"), load_type="motor_inv", power_kw=1.5, quantity=2, voltage=sys_v, phases=sys_p),
+            LoadUnit(id="u_def2", tag="SRV_01", name=tr("이송 서보 축", "Transfer Servo Axis"), load_type="servo", power_kw=0.75, quantity=2, voltage=220, phases=1),
+            LoadUnit(id="u_def3", tag="SOL_01", name=tr("공압 솔레노이드 밸브", "Pneumatic Solenoid Valves"), load_type="solenoid_group", quantity=8, voltage=24, phases=0),
+            LoadUnit(id="u_def4", tag="SEN_01", name=tr("근접/광전 센서", "Proximity/Photoelectric Sensors"), load_type="sensor_group", quantity=12, voltage=24, phases=0),
         ]
-        notes.append("명시적 부하 항목이 부족하여 표준 FA 자동화 기본 구성을 생성했습니다.")
+        notes.append(tr(
+            "명시적 부하 항목이 부족하여 표준 FA 자동화 기본 구성을 생성했습니다.",
+            "Not enough explicit loads were found, so a standard factory-automation baseline configuration was generated.",
+        ))
 
     if not safety_added and any(l.load_type in ("motor_dol", "motor_inv", "servo") for l in loads):
         loads.append(
             LoadUnit(
                 id=f"u_{uuid.uuid4().hex[:6]}",
                 tag="SAFETY_01",
-                name="비상정지 안전 회로 (자동 권고 추가)",
+                name=tr("비상정지 안전 회로 (자동 권고 추가)", "E-Stop Safety Circuit (auto-added recommendation)"),
                 load_type="safety_circuit",
                 quantity=2,
                 voltage=24,
@@ -334,7 +353,10 @@ def _deterministic_parse_nl_spec(req: CopilotParseRequest) -> CopilotParseRespon
                 safety_level="PLd",
             )
         )
-        notes.append("IEC 60204-1 준수를 위해 비상정지 안전 회로(PLd, 2개소)를 자동 추가했습니다.")
+        notes.append(tr(
+            "IEC 60204-1 준수를 위해 비상정지 안전 회로(PLd, 2개소)를 자동 추가했습니다.",
+            "An E-Stop safety circuit (PLd, 2 locations) was added automatically for IEC 60204-1 compliance.",
+        ))
 
     project = Project(
         id=f"PRJ-{uuid.uuid4().hex[:6].upper()}",
@@ -394,7 +416,7 @@ def generate_interlock_code(
                             alarm_code=str(a.get("alarm_code", "ALM")),
                             condition=str(a.get("condition", "")),
                             action=str(a.get("action", "")),
-                            reset_policy=str(a.get("reset_policy", "수동 리셋 (FAULT_RESET_PB)")),
+                            reset_policy=str(a.get("reset_policy", tr("수동 리셋 (FAULT_RESET_PB)", "Manual reset (FAULT_RESET_PB)"))),
                             related_io=[str(x) for x in a.get("related_io", [])],
                         )
                     )
@@ -404,7 +426,7 @@ def generate_interlock_code(
                 st_code=str(data["st_code"]),
                 alarms=alarms,
                 engine_used=engine_label,
-                notes=[str(n) for n in data.get("notes", [])] or [f"{engine_label} 기반 인터록 코드 생성 완료"],
+                notes=[str(n) for n in data.get("notes", [])] or [tr(f"{engine_label} 기반 인터록 코드 생성 완료", f"Interlock code generated with {engine_label}")],
             )
 
     return _deterministic_interlock_generator(design, requirement_text)
@@ -424,15 +446,17 @@ def _deterministic_interlock_generator(design: ComputedDesign, requirement_text:
         ]
 
     safety_di = find_ch("DI", "SAFETY_OK")
-    inv_faults = find_ch("DI", "인버터 이상")
-    srv_alarms = find_ch("DI", "서보 알람")
-    srv_homes = find_ch("DI", "원점")
-    htr_otps = find_ch("DI", "과승온")
-    thr_trips = find_ch("DI", "과부하")
+    # Match on the language-neutral signal codes generated by io_plc (signal
+    # descriptions are localized, the parenthesized codes are not).
+    inv_faults = find_ch("DI", "(FAULT)")
+    srv_alarms = find_ch("DI", "(ALM)")
+    srv_homes = find_ch("DI", "(HOME)")
+    htr_otps = find_ch("DI", "(OTP)")
+    thr_trips = find_ch("DI", "(THR Trip)")
     drive_outs = [
         f"{ch.plc_address} ({ch.unit_tag})"
         for ch in channels
-        if ch.io_type == "DO" and any(k in ch.signal_name for k in ("기동 지령", "정회전 지령", "서보 온", "히터 출력"))
+        if ch.io_type == "DO" and any(k in ch.signal_name for k in ("(MC Coil)", "(FWD)", "(SON)", "(EN)"))
     ]
 
     alarms: list[InterlockRule] = []
@@ -445,14 +469,23 @@ def _deterministic_interlock_generator(design: ComputedDesign, requirement_text:
         alarms.append(
             InterlockRule(
                 alarm_code="ALM_001",
-                condition=f"비상정지 또는 안전 도어 인터록 해제 (NOT {addr})",
-                action="모든 동력/서보/히터 출력 즉시 차단 및 적색 램프/부저 점등 (Category 0/1 Stop)",
-                reset_policy="위험원 해제 후 안전 릴레이 리셋 → FAULT_RESET_PB 상승엣지",
+                condition=tr(
+                    f"비상정지 또는 안전 도어 인터록 해제 (NOT {addr})",
+                    f"E-Stop pressed or safety door interlock open (NOT {addr})",
+                ),
+                action=tr(
+                    "모든 동력/서보/히터 출력 즉시 차단 및 적색 램프/부저 점등 (Category 0/1 Stop)",
+                    "Immediately disable all power/servo/heater outputs and turn on red lamp/buzzer (Stop Category 0/1)",
+                ),
+                reset_policy=tr(
+                    "위험원 해제 후 안전 릴레이 리셋 → FAULT_RESET_PB 상승엣지",
+                    "Clear the hazard, reset the safety relay → FAULT_RESET_PB rising edge",
+                ),
                 related_io=safety_di[:2] + drive_outs[:3],
             )
         )
         st_body.extend([
-            "(* [ALM_001] 비상정지 / 안전 도어 인터록 — ISO 13849-1 *)",
+            tr("(* [ALM_001] 비상정지 / 안전 도어 인터록 — ISO 13849-1 *)", "(* [ALM_001] E-Stop / safety door interlock — ISO 13849-1 *)"),
             "IF NOT iSafetyOK THEN",
             "    qAlm_SafetyTrip := TRUE;",
             "    qAllDriveEnable := FALSE;",
@@ -468,14 +501,23 @@ def _deterministic_interlock_generator(design: ComputedDesign, requirement_text:
         alarms.append(
             InterlockRule(
                 alarm_code="ALM_002",
-                condition="인버터 FAULT 또는 모터 열동계전기(THR) 트립 감지",
-                action="연동 컨베이어 라인 정지(물류 정체 방지) 및 해당 인버터 운전 지령 해제",
-                reset_policy="원인 점검 후 FAULT_RESET_PB 1초 유지 (인버터 RST 출력 펄스)",
+                condition=tr(
+                    "인버터 FAULT 또는 모터 열동계전기(THR) 트립 감지",
+                    "Inverter FAULT or motor thermal overload relay (THR) trip detected",
+                ),
+                action=tr(
+                    "연동 컨베이어 라인 정지(물류 정체 방지) 및 해당 인버터 운전 지령 해제",
+                    "Stop the linked conveyor line (prevent material jam) and drop the run command of the affected inverter",
+                ),
+                reset_policy=tr(
+                    "원인 점검 후 FAULT_RESET_PB 1초 유지 (인버터 RST 출력 펄스)",
+                    "After checking the cause, hold FAULT_RESET_PB for 1 s (inverter RST output pulse)",
+                ),
                 related_io=related,
             )
         )
         st_body.extend([
-            "(* [ALM_002] 인버터 / 모터 과부하 트립 인터록 *)",
+            tr("(* [ALM_002] 인버터 / 모터 과부하 트립 인터록 *)", "(* [ALM_002] Inverter / motor overload trip interlock *)"),
             "IF iInverterFault OR iMotorOverload THEN",
             "    qAlm_DriveFault  := TRUE;",
             "    qConveyorRunCmd  := FALSE;",
@@ -488,14 +530,23 @@ def _deterministic_interlock_generator(design: ComputedDesign, requirement_text:
         alarms.append(
             InterlockRule(
                 alarm_code="ALM_003",
-                condition="서보 알람 발생 또는 서보 원점(HOME) 미복귀 상태에서 자동 기동 요청",
-                action="서보 축 및 연동 컨베이어 기동 금지(Interlock Hold), 대기 램프 점멸",
-                reset_policy="서보 알람 클리어(CLR) 후 원점 복귀 완료 시 자동 해제",
+                condition=tr(
+                    "서보 알람 발생 또는 서보 원점(HOME) 미복귀 상태에서 자동 기동 요청",
+                    "Auto start requested while a servo alarm is active or the servo has not returned to HOME",
+                ),
+                action=tr(
+                    "서보 축 및 연동 컨베이어 기동 금지(Interlock Hold), 대기 램프 점멸",
+                    "Inhibit start of servo axes and linked conveyors (interlock hold); flash standby lamp",
+                ),
+                reset_policy=tr(
+                    "서보 알람 클리어(CLR) 후 원점 복귀 완료 시 자동 해제",
+                    "Released automatically once the servo alarm is cleared (CLR) and homing is complete",
+                ),
                 related_io=(srv_alarms + srv_homes)[:4],
             )
         )
         st_body.extend([
-            "(* [ALM_003] 서보 알람 및 원점 복귀 선행 조건 인터록 *)",
+            tr("(* [ALM_003] 서보 알람 및 원점 복귀 선행 조건 인터록 *)", "(* [ALM_003] Servo alarm & homing-complete start permissive *)"),
             "IF iServoAlarm THEN",
             "    qAlm_ServoFault  := TRUE;",
             "    qServoOnCmd      := FALSE;",
@@ -512,14 +563,26 @@ def _deterministic_interlock_generator(design: ComputedDesign, requirement_text:
         alarms.append(
             InterlockRule(
                 alarm_code="ALM_004",
-                condition=f"히터 과승온 스위치(OTP) 트립 또는 측정 온도 > {temp_limit}°C 초과",
-                action="히터 SSR/접촉기 출력 즉시 강제 차단 및 냉각 팬 최대 가동",
-                reset_policy=f"온도 {temp_limit - 20}°C 이하 하강 확인 후 수동 리셋",
+                condition=tr(
+                    f"히터 과승온 스위치(OTP) 트립 또는 측정 온도 > {temp_limit}°C 초과",
+                    f"Heater over-temperature switch (OTP) trip or measured temperature > {temp_limit}°C",
+                ),
+                action=tr(
+                    "히터 SSR/접촉기 출력 즉시 강제 차단 및 냉각 팬 최대 가동",
+                    "Immediately force off heater SSR/contactor outputs and run cooling fans at full speed",
+                ),
+                reset_policy=tr(
+                    f"온도 {temp_limit - 20}°C 이하 하강 확인 후 수동 리셋",
+                    f"Manual reset after temperature has dropped below {temp_limit - 20}°C",
+                ),
                 related_io=htr_otps[:3],
             )
         )
         st_body.extend([
-            f"(* [ALM_004] 공정 히터 과승온 보호 인터록 (상한 {temp_limit} C) *)",
+            tr(
+                f"(* [ALM_004] 공정 히터 과승온 보호 인터록 (상한 {temp_limit} C) *)",
+                f"(* [ALM_004] Process heater over-temperature protection interlock (limit {temp_limit} C) *)",
+            ),
             f"IF iHeaterOtpTrip OR (iProcessTemp_C > {temp_limit}) THEN",
             "    qAlm_OverTemp    := TRUE;",
             "    qHeaterEnableCmd := FALSE;",
@@ -529,7 +592,7 @@ def _deterministic_interlock_generator(design: ComputedDesign, requirement_text:
 
     # Rule 5: Custom user clause comment preservation & Manual Reset Latch
     st_body.extend([
-        "(* 알람 통합 래치 및 수동 리셋 (FAULT_RESET_PB 상승엣지) *)",
+        tr("(* 알람 통합 래치 및 수동 리셋 (FAULT_RESET_PB 상승엣지) *)", "(* Common alarm latch & manual reset (FAULT_RESET_PB rising edge) *)"),
         "qAnyAlarm := qAlm_SafetyTrip OR qAlm_DriveFault OR qAlm_ServoFault OR qAlm_OverTemp;",
         "IF iFaultResetPB AND iSafetyOK AND NOT iInverterFault AND NOT iServoAlarm AND NOT iHeaterOtpTrip THEN",
         "    qAlm_SafetyTrip := FALSE;",
@@ -542,14 +605,20 @@ def _deterministic_interlock_generator(design: ComputedDesign, requirement_text:
         "END_IF;",
     ])
 
-    notes.append(f"프로젝트 '{design.project.name}'의 실제 PLC I/O {len(channels)}점과 매핑하여 {len(alarms)}개 인터록·알람 규칙을 생성했습니다.")
+    notes.append(tr(
+        f"프로젝트 '{design.project.name}'의 실제 PLC I/O {len(channels)}점과 매핑하여 {len(alarms)}개 인터록·알람 규칙을 생성했습니다.",
+        f"Generated {len(alarms)} interlock/alarm rules mapped to the {len(channels)} actual PLC I/O points of project '{design.project.name}'.",
+    ))
     if m_temp:
-        notes.append(f"자연어 요구사항에서 온도 상한 임계치({temp_limit}°C)를 추출하여 ST 코드에 반영했습니다.")
+        notes.append(tr(
+            f"자연어 요구사항에서 온도 상한 임계치({temp_limit}°C)를 추출하여 ST 코드에 반영했습니다.",
+            f"Extracted the upper temperature limit ({temp_limit}°C) from the requirement text and applied it to the ST code.",
+        ))
 
     header_lines = [
         "(* ========================================================================= *)",
         f"(* FB_InterlockAndAlarm — {design.project.name} ({design.project.settings.plc_vendor}) *)",
-        f"(* 요구사항 요약: {text[:90]} *)",
+        tr(f"(* 요구사항 요약: {text[:90]} *)", f"(* Requirement summary: {text[:90]} *)"),
         "(* ========================================================================= *)",
         "FUNCTION_BLOCK FB_InterlockAndAlarm",
         "VAR_INPUT",

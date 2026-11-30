@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 StandardProfile = Literal["IEC 60204-1", "KS C IEC 60364", "UL 508A"]
@@ -53,15 +53,28 @@ class TenantOrg(BaseModel):
     created_at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
 
 
+# Persisted engineering inputs must be finite. Pydantic accepts NaN/Infinity (and the
+# strings "nan"/"inf") by default; those serialise to JSON `null`, so a single bad value
+# made the stored project unreadable and broke every endpoint that loaded it.
+_FINITE_ONLY = ConfigDict(allow_inf_nan=False)
+
+# Upper bound on identical sub-loads per row: I/O channels, terminals and schematic
+# content scale linearly with quantity, so an unbounded value lets one request hang
+# the worker and produce multi-GB responses.
+MAX_LOAD_QUANTITY = 1000
+
+
 class LoadUnit(BaseModel):
     """Functional unit / load entry in the SSOT engineering model."""
+
+    model_config = _FINITE_ONLY
 
     id: str
     tag: str = Field(..., description="Functional unit tag e.g. CONV_01")
     name: str = Field(..., description="Descriptive Korean/English name")
     load_type: LoadType
     power_kw: float = Field(default=0.0, ge=0.0, description="Rated power in kW")
-    quantity: int = Field(default=1, ge=1, description="Number of identical channels or sub-loads")
+    quantity: int = Field(default=1, ge=1, le=MAX_LOAD_QUANTITY, description="Number of identical channels or sub-loads")
     voltage: int = Field(default=380, description="Operating voltage (480, 440, 380, 220, 24)")
     phases: int = Field(default=3, description="3 for 3-phase, 1 for 1-phase, 0 for DC")
     cable_length_m: float = Field(default=15.0, ge=1.0, description="Cable run length in meters")
@@ -75,6 +88,8 @@ class LoadUnit(BaseModel):
 
 
 class ProjectSettings(BaseModel):
+    model_config = _FINITE_ONLY
+
     standard_profile: StandardProfile = "IEC 60204-1"
     power_system: PowerSystem = "3P_380V_60Hz"
     control_voltage_dc: int = 24
@@ -90,6 +105,8 @@ class ProjectSettings(BaseModel):
 
 
 class Project(BaseModel):
+    model_config = _FINITE_ONLY
+
     id: str
     tenant_id: str = "TENANT-KBAT"
     name: str
@@ -106,6 +123,8 @@ class Project(BaseModel):
 
 class CustomCatalogItem(BaseModel):
     """Company-specific preferred component entry imported via Excel/CSV (tenant-scoped)."""
+
+    model_config = _FINITE_ONLY
 
     id: str
     tenant_id: str = "TENANT-KBAT"
@@ -499,6 +518,8 @@ class AuthTokenResponse(BaseModel):
 
 
 class LayoutPositionsUpdateRequest(BaseModel):
+    model_config = _FINITE_ONLY
+
     positions: dict[str, dict[str, float]]
 
 

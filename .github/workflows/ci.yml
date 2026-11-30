@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install Python dependencies
-        run: pip install fastapi uvicorn pydantic python-multipart
+        run: pip install fastapi uvicorn pydantic python-multipart httpx
       - name: Run unit & integration tests
         run: python3 -m unittest discover -s tests -v
       - name: Verify frontend ES module syntax

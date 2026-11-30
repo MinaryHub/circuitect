@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
+
+from pydantic import ValidationError
 
 from backend.auth import hash_password
 from backend.db import DEFAULT_SQLITE_PATH, DatabaseSession
@@ -27,14 +30,15 @@ from backend.models import (
 
 DB_PATH = DEFAULT_SQLITE_PATH
 
+logger = logging.getLogger(__name__)
+
 
 def _connect(db_path: Path = DB_PATH) -> DatabaseSession:
     return DatabaseSession(db_path)
 
 
 def init_db(db_path: Path = DB_PATH) -> None:
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS tenants (
@@ -155,13 +159,18 @@ def init_db(db_path: Path = DB_PATH) -> None:
             if "tenant_id" not in cat_cols:
                 conn.execute("ALTER TABLE custom_catalog ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'TENANT-KBAT'")
 
+    with _connect(db_path) as conn:
+        tenant_count = conn.execute("SELECT COUNT(*) AS cnt FROM tenants").fetchone()["cnt"]
+        user_count = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
+        existing_ids = {r["id"] for r in conn.execute("SELECT id FROM projects").fetchall()}
+
     # Seed default manufacturer tenants if empty
-    if conn.execute("SELECT COUNT(*) AS cnt FROM tenants").fetchone()["cnt"] == 0:
+    if tenant_count == 0:
         for tenant in _default_seed_tenants():
             save_tenant(tenant, db_path=db_path)
 
     # Seed default RBAC demo accounts if empty
-    if conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"] == 0:
+    if user_count == 0:
         for email, pw, name, role, tid in [
             ("admin@panelcraft.ai", "admin1234", "Alex Kim (Admin)", "admin", "TENANT-KBAT"),
             ("reviewer@panelcraft.ai", "review1234", "Sarah Park (Lead Reviewer)", "reviewer", "TENANT-KBAT"),
@@ -171,7 +180,6 @@ def init_db(db_path: Path = DB_PATH) -> None:
             create_user(email, hash_password(pw), name, role, tid, db_path=db_path)
 
     # Seed realistic industrial projects if empty (or seed global Apex project if missing)
-    existing_ids = {r["id"] for r in conn.execute("SELECT id FROM projects").fetchall()}
     if not existing_ids:
         for prj in _default_seed_projects():
             save_project(prj, db_path=db_path)
@@ -181,9 +189,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 save_project(prj, db_path=db_path)
             elif prj.id == "PRJ-SEMI02":
                 # Link existing PRJ-SEMI02 to TENANT-HSEMI
-                conn.execute("UPDATE projects SET tenant_id = 'TENANT-HSEMI' WHERE id = 'PRJ-SEMI02'")
-                conn.commit()
-    conn.close()
+                with _connect(db_path) as conn:
+                    conn.execute("UPDATE projects SET tenant_id = 'TENANT-HSEMI' WHERE id = 'PRJ-SEMI02'")
 
 
 def _default_seed_tenants() -> list[TenantOrg]:
@@ -298,28 +305,24 @@ def _default_seed_projects() -> list[Project]:
 # --- Multi-Tenant Organizations ---
 
 def list_tenants(db_path: Path = DB_PATH) -> list[TenantOrg]:
-    conn = _connect(db_path)
-    rows = conn.execute("SELECT * FROM tenants ORDER BY created_at ASC").fetchall()
-    conn.close()
+    with _connect(db_path) as conn:
+        rows = conn.execute("SELECT * FROM tenants ORDER BY created_at ASC").fetchall()
     return [TenantOrg(**dict(r)) for r in rows]
 
 
 def get_tenant(tenant_id: str, db_path: Path = DB_PATH) -> Optional[TenantOrg]:
-    conn = _connect(db_path)
-    try:
-        row = conn.execute("SELECT * FROM tenants WHERE id = ?", (tenant_id,)).fetchone()
-    except sqlite3.OperationalError:
-        row = None
-    finally:
-        conn.close()
+    with _connect(db_path) as conn:
+        try:
+            row = conn.execute("SELECT * FROM tenants WHERE id = ?", (tenant_id,)).fetchone()
+        except sqlite3.OperationalError:
+            row = None
     return TenantOrg(**dict(row)) if row else None
 
 
 def save_tenant(tenant: TenantOrg, db_path: Path = DB_PATH) -> TenantOrg:
     if not tenant.titleblock_company:
         tenant.titleblock_company = tenant.name.upper()
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO tenants (
@@ -345,34 +348,37 @@ def save_tenant(tenant: TenantOrg, db_path: Path = DB_PATH) -> TenantOrg:
                 tenant.created_at,
             ),
         )
-    conn.close()
     return tenant
 
 
 # --- Projects (Tenant-Scoped) ---
 
 def list_projects(tenant_id: Optional[str] = None, db_path: Path = DB_PATH) -> list[Project]:
-    conn = _connect(db_path)
-    if tenant_id:
-        rows = conn.execute(
-            "SELECT data_json, tenant_id FROM projects WHERE tenant_id = ? ORDER BY updated_at DESC",
-            (tenant_id,),
-        ).fetchall()
-    else:
-        rows = conn.execute("SELECT data_json, tenant_id FROM projects ORDER BY updated_at DESC").fetchall()
-    conn.close()
+    with _connect(db_path) as conn:
+        if tenant_id:
+            rows = conn.execute(
+                "SELECT id, data_json, tenant_id FROM projects WHERE tenant_id = ? ORDER BY updated_at DESC",
+                (tenant_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT id, data_json, tenant_id FROM projects ORDER BY updated_at DESC").fetchall()
     items: list[Project] = []
     for r in rows:
-        p = Project.model_validate_json(r["data_json"])
+        try:
+            p = Project.model_validate_json(r["data_json"])
+        except ValidationError as exc:
+            # One corrupted row must not take down the whole project list (and every
+            # endpoint that iterates it); skip it and leave a trace for the operator.
+            logger.warning("Skipping unreadable project %r: %s", r["id"], exc)
+            continue
         p.tenant_id = r["tenant_id"]
         items.append(p)
     return items
 
 
 def get_project(project_id: str, db_path: Path = DB_PATH) -> Optional[Project]:
-    conn = _connect(db_path)
-    row = conn.execute("SELECT data_json, tenant_id FROM projects WHERE id = ?", (project_id,)).fetchone()
-    conn.close()
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT data_json, tenant_id FROM projects WHERE id = ?", (project_id,)).fetchone()
     if not row:
         return None
     p = Project.model_validate_json(row["data_json"])
@@ -382,8 +388,7 @@ def get_project(project_id: str, db_path: Path = DB_PATH) -> Optional[Project]:
 
 def save_project(project: Project, db_path: Path = DB_PATH) -> Project:
     project.updated_at = datetime.now().isoformat(timespec="seconds")
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO projects (id, tenant_id, name, client, data_json, updated_at)
@@ -397,31 +402,27 @@ def save_project(project: Project, db_path: Path = DB_PATH) -> Project:
             """,
             (project.id, project.tenant_id, project.name, project.client, project.model_dump_json(), project.updated_at),
         )
-    conn.close()
     return project
 
 
 def delete_project(project_id: str, db_path: Path = DB_PATH) -> bool:
-    conn = _connect(db_path)
-    with conn:
-        cur = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    with _connect(db_path) as conn:
+        deleted = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,)).rowcount
         conn.execute("DELETE FROM revisions WHERE project_id = ?", (project_id,))
-    conn.close()
-    return cur.rowcount > 0
+    return deleted > 0
 
 
 # --- Custom Company Component Catalog (Tenant-Scoped) ---
 
 def list_custom_catalog(tenant_id: Optional[str] = None, db_path: Path = DB_PATH) -> list[CustomCatalogItem]:
-    conn = _connect(db_path)
-    if tenant_id:
-        rows = conn.execute(
-            "SELECT * FROM custom_catalog WHERE tenant_id = ? ORDER BY category, rated_value",
-            (tenant_id,),
-        ).fetchall()
-    else:
-        rows = conn.execute("SELECT * FROM custom_catalog ORDER BY category, rated_value").fetchall()
-    conn.close()
+    with _connect(db_path) as conn:
+        if tenant_id:
+            rows = conn.execute(
+                "SELECT * FROM custom_catalog WHERE tenant_id = ? ORDER BY category, rated_value",
+                (tenant_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM custom_catalog ORDER BY category, rated_value").fetchall()
     return [CustomCatalogItem(**dict(r)) for r in rows]
 
 
@@ -430,8 +431,7 @@ def upsert_custom_catalog_items(
     tenant_id: str = "TENANT-KBAT",
     db_path: Path = DB_PATH,
 ) -> list[CustomCatalogItem]:
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         for it in items:
             it.tenant_id = tenant_id
             scoped_id = it.id if it.id.startswith(tenant_id) else f"{tenant_id}-{it.id}"
@@ -464,34 +464,28 @@ def upsert_custom_catalog_items(
                     it.lifecycle_status,
                 ),
             )
-    conn.close()
     return list_custom_catalog(tenant_id=tenant_id, db_path=db_path)
 
 
 def delete_custom_catalog_item(item_id: str, db_path: Path = DB_PATH) -> bool:
-    conn = _connect(db_path)
-    with conn:
-        cur = conn.execute("DELETE FROM custom_catalog WHERE id = ?", (item_id,))
-    conn.close()
-    return cur.rowcount > 0
+    with _connect(db_path) as conn:
+        deleted = conn.execute("DELETE FROM custom_catalog WHERE id = ?", (item_id,)).rowcount
+    return deleted > 0
 
 
 def clear_custom_catalog(tenant_id: Optional[str] = None, db_path: Path = DB_PATH) -> None:
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         if tenant_id:
             conn.execute("DELETE FROM custom_catalog WHERE tenant_id = ?", (tenant_id,))
         else:
             conn.execute("DELETE FROM custom_catalog")
-    conn.close()
 
 
 # --- LLM & Update Config ---
 
 def get_llm_config(db_path: Path = DB_PATH) -> LlmConfig:
-    conn = _connect(db_path)
-    row = conn.execute("SELECT value_json FROM app_settings WHERE key = 'llm_config'").fetchone()
-    conn.close()
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT value_json FROM app_settings WHERE key = 'llm_config'").fetchone()
     if row:
         return LlmConfig.model_validate_json(row["value_json"])
     return LlmConfig(
@@ -503,8 +497,7 @@ def get_llm_config(db_path: Path = DB_PATH) -> LlmConfig:
 
 
 def save_llm_config(cfg: LlmConfig, db_path: Path = DB_PATH) -> LlmConfig:
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO app_settings (key, value_json)
@@ -513,14 +506,12 @@ def save_llm_config(cfg: LlmConfig, db_path: Path = DB_PATH) -> LlmConfig:
             """,
             (cfg.model_dump_json(),),
         )
-    conn.close()
     return cfg
 
 
 def get_update_config(db_path: Path = DB_PATH) -> UpdateConfig:
-    conn = _connect(db_path)
-    row = conn.execute("SELECT value_json FROM app_settings WHERE key = 'update_config'").fetchone()
-    conn.close()
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT value_json FROM app_settings WHERE key = 'update_config'").fetchone()
     if row:
         return UpdateConfig.model_validate_json(row["value_json"])
     return UpdateConfig(
@@ -529,8 +520,7 @@ def get_update_config(db_path: Path = DB_PATH) -> UpdateConfig:
 
 
 def save_update_config(cfg: UpdateConfig, db_path: Path = DB_PATH) -> UpdateConfig:
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO app_settings (key, value_json)
@@ -539,16 +529,14 @@ def save_update_config(cfg: UpdateConfig, db_path: Path = DB_PATH) -> UpdateConf
             """,
             (cfg.model_dump_json(),),
         )
-    conn.close()
     return cfg
 
 
 # --- Revisions, Status Promotion & ECN Diff ---
 
 def get_revision(revision_id: str, db_path: Path = DB_PATH) -> Optional[RevisionRecord]:
-    conn = _connect(db_path)
-    r = conn.execute("SELECT * FROM revisions WHERE id = ?", (revision_id,)).fetchone()
-    conn.close()
+    with _connect(db_path) as conn:
+        r = conn.execute("SELECT * FROM revisions WHERE id = ?", (revision_id,)).fetchone()
     if not r:
         return None
     return RevisionRecord(
@@ -567,10 +555,8 @@ def get_revision(revision_id: str, db_path: Path = DB_PATH) -> Optional[Revision
 
 
 def update_revision_status(revision_id: str, status: str, db_path: Path = DB_PATH) -> Optional[RevisionRecord]:
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute("UPDATE revisions SET status = ? WHERE id = ?", (status, revision_id))
-    conn.close()
     return get_revision(revision_id, db_path)
 
 
@@ -599,8 +585,7 @@ def create_revision(
         error_count=error_count,
         snapshot_json=snapshot_json,
     )
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO revisions (
@@ -622,17 +607,15 @@ def create_revision(
                 json.dumps(rev.snapshot_json, ensure_ascii=False),
             ),
         )
-    conn.close()
     return rev
 
 
 def list_revisions(project_id: str, db_path: Path = DB_PATH) -> list[RevisionRecord]:
-    conn = _connect(db_path)
-    rows = conn.execute(
-        "SELECT * FROM revisions WHERE project_id = ? ORDER BY created_at DESC",
-        (project_id,),
-    ).fetchall()
-    conn.close()
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM revisions WHERE project_id = ? ORDER BY created_at DESC",
+            (project_id,),
+        ).fetchall()
     return [
         RevisionRecord(
             id=r["id"],
@@ -706,9 +689,8 @@ def record_audit_log(
     actor: str = "Controls Engineer",
     db_path: Path = DB_PATH,
 ) -> None:
-    conn = _connect(db_path)
     try:
-        with conn:
+        with _connect(db_path) as conn:
             conn.execute(
                 """
                 INSERT INTO audit_logs (id, tenant_id, project_id, action, actor, detail, created_at)
@@ -726,40 +708,34 @@ def record_audit_log(
             )
     except sqlite3.OperationalError:
         pass
-    finally:
-        conn.close()
 
 
 def list_audit_logs(tenant_id: Optional[str] = None, limit: int = 30, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
-    conn = _connect(db_path)
-    try:
-        if tenant_id:
-            rows = conn.execute(
-                "SELECT * FROM audit_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
-                (tenant_id, limit),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-    except sqlite3.OperationalError:
-        rows = []
-    finally:
-        conn.close()
+    with _connect(db_path) as conn:
+        try:
+            if tenant_id:
+                rows = conn.execute(
+                    "SELECT * FROM audit_logs WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (tenant_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
     return [dict(r) for r in rows]
 
 
 # --- SaaS Users & RBAC Accounts ---
 
 def get_user_by_email(email: str, db_path: Path = DB_PATH) -> Optional[dict[str, Any]]:
-    conn = _connect(db_path)
-    try:
-        row = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),)).fetchone()
-    except sqlite3.OperationalError:
-        row = None
-    finally:
-        conn.close()
+    with _connect(db_path) as conn:
+        try:
+            row = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),)).fetchone()
+        except sqlite3.OperationalError:
+            row = None
     return dict(row) if row else None
 
 
@@ -773,13 +749,11 @@ def create_user(
 ) -> dict[str, Any]:
     uid = f"USR-{uuid.uuid4().hex[:8].upper()}"
     created_at = datetime.now().isoformat(timespec="seconds")
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute(
             "INSERT INTO users (id, email, password_hash, full_name, role, tenant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (uid, email.strip().lower(), password_hash, full_name.strip(), role, tenant_id, created_at),
         )
-    conn.close()
     return {
         "id": uid,
         "email": email.strip().lower(),
@@ -791,40 +765,36 @@ def create_user(
 
 
 def list_users(tenant_id: Optional[str] = None, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
-    conn = _connect(db_path)
-    try:
-        if tenant_id:
-            rows = conn.execute(
-                "SELECT id, email, full_name, role, tenant_id, created_at FROM users WHERE tenant_id = ? ORDER BY created_at ASC",
-                (tenant_id,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT id, email, full_name, role, tenant_id, created_at FROM users ORDER BY created_at ASC"
-            ).fetchall()
-    except sqlite3.OperationalError:
-        rows = []
-    finally:
-        conn.close()
+    with _connect(db_path) as conn:
+        try:
+            if tenant_id:
+                rows = conn.execute(
+                    "SELECT id, email, full_name, role, tenant_id, created_at FROM users WHERE tenant_id = ? ORDER BY created_at ASC",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, email, full_name, role, tenant_id, created_at FROM users ORDER BY created_at ASC"
+                ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
     return [dict(r) for r in rows]
 
 
 # --- Company EPLAN .ema Macro Library ---
 
 def list_custom_macros(tenant_id: Optional[str] = None, db_path: Path = DB_PATH) -> list[CustomEplanMacro]:
-    conn = _connect(db_path)
-    try:
-        if tenant_id:
-            rows = conn.execute(
-                "SELECT * FROM custom_macros WHERE tenant_id = ? ORDER BY updated_at DESC",
-                (tenant_id,),
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM custom_macros ORDER BY updated_at DESC").fetchall()
-    except sqlite3.OperationalError:
-        rows = []
-    finally:
-        conn.close()
+    with _connect(db_path) as conn:
+        try:
+            if tenant_id:
+                rows = conn.execute(
+                    "SELECT * FROM custom_macros WHERE tenant_id = ? ORDER BY updated_at DESC",
+                    (tenant_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM custom_macros ORDER BY updated_at DESC").fetchall()
+        except sqlite3.OperationalError:
+            rows = []
     result: list[CustomEplanMacro] = []
     for r in rows:
         try:
@@ -851,8 +821,7 @@ def list_custom_macros(tenant_id: Optional[str] = None, db_path: Path = DB_PATH)
 
 def upsert_custom_macro(item: CustomEplanMacro, db_path: Path = DB_PATH) -> CustomEplanMacro:
     item.updated_at = datetime.now().isoformat(timespec="seconds")
-    conn = _connect(db_path)
-    with conn:
+    with _connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO custom_macros (
@@ -885,16 +854,13 @@ def upsert_custom_macro(item: CustomEplanMacro, db_path: Path = DB_PATH) -> Cust
                 item.updated_at,
             ),
         )
-    conn.close()
     return item
 
 
 def delete_custom_macro(macro_id: str, db_path: Path = DB_PATH) -> bool:
-    conn = _connect(db_path)
-    with conn:
-        cur = conn.execute("DELETE FROM custom_macros WHERE id = ?", (macro_id,))
-    conn.close()
-    return cur.rowcount > 0
+    with _connect(db_path) as conn:
+        deleted = conn.execute("DELETE FROM custom_macros WHERE id = ?", (macro_id,)).rowcount
+    return deleted > 0
 
 
 

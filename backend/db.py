@@ -70,19 +70,35 @@ class DatabaseSession:
         self._conn.commit()
 
     def close(self) -> None:
-        self._conn.close()
+        if self._conn is None:
+            return
+        try:
+            self._conn.close()
+        finally:
+            self._conn = None
 
     def __enter__(self) -> "DatabaseSession":
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if exc_type is None:
-            self.commit()
-        else:
-            try:
-                self._conn.rollback()
-            except Exception:
-                pass
+        """Commit (or roll back on error) and always release the connection.
+
+        Previously the session was only committed here and callers had to remember to
+        call close() separately; any exception between connect and close leaked the
+        underlying sqlite3/psycopg connection (ResourceWarning: unclosed database).
+        """
+        if self._conn is None:
+            return
+        try:
+            if exc_type is None:
+                self.commit()
+            else:
+                try:
+                    self._conn.rollback()
+                except Exception:
+                    pass
+        finally:
+            self.close()
 
 
 def get_db_info() -> dict[str, str]:

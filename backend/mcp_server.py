@@ -15,7 +15,9 @@ Usage (Streamable HTTP transport):
 from __future__ import annotations
 
 import json
+import math
 import sys
+import threading
 import uuid
 from typing import Any, Optional
 
@@ -33,7 +35,7 @@ from backend.exporters import (
     export_terminals_csv,
     export_wire_labels_csv,
 )
-from backend.models import LoadUnit, Project
+from backend.models import CopilotParseRequest, LoadUnit, Project, ProjectSettings
 from backend.storage import (
     get_llm_config,
     get_project,
@@ -50,11 +52,37 @@ MCP_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_VERSIONS = {"2025-03-26", "2024-11-05"}
 
 
-def _compute_design(project: Project):
+def _compute_design(project: Project, **kwargs: Any):
     # Lazy import avoids circular import when FastAPI mounts /mcp
     from backend.main import compute_full_design
 
-    return compute_full_design(project)
+    return compute_full_design(project, **kwargs)
+
+
+_db_ready = False
+_db_ready_lock = threading.Lock()
+
+
+def _ensure_db() -> None:
+    """Initialise the schema/seed data once per process.
+
+    init_db() used to run on *every* tool call / resource read: ~10 DDL statements plus
+    seed checks per request, and it re-seeded demo projects the user had deleted.
+    """
+    global _db_ready
+    if _db_ready:
+        return
+    with _db_ready_lock:
+        if not _db_ready:
+            init_db()
+            _db_ready = True
+
+
+def _finite_mm(value: Any, name: str) -> float:
+    num = float(value)
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be a finite number.")
+    return round(num, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -395,7 +423,7 @@ def execute_mcp_tool(
     user: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Execute a registered PanelCraft AI MCP tool and return structured JSON result."""
-    init_db()
+    _ensure_db()
     args = arguments or {}
 
     if name == "list_tenants":
@@ -432,7 +460,12 @@ def execute_mcp_tool(
         if not spec_text:
             raise ValueError("spec_text is required.")
         cfg = get_llm_config()
-        parsed = parse_nl_spec(spec_text, llm_config=cfg)
+        parse_req = CopilotParseRequest(
+            prompt=spec_text,
+            tenant_id=str(args.get("tenant_id") or "TENANT-KBAT").strip(),
+            project_name=(str(args["project_name"]).strip() if args.get("project_name") else None),
+        )
+        parsed = parse_nl_spec(parse_req, llm_cfg=cfg)
         prj = parsed.suggested_project
         if args.get("project_name"):
             prj.name = str(args["project_name"]).strip()
@@ -495,7 +528,7 @@ def execute_mcp_tool(
         prj = get_project(str(args.get("project_id", "")))
         if not prj:
             raise ValueError(f"Project not found: {args.get('project_id')}")
-        s = prj.settings
+        updates: dict[str, Any] = {}
         for field in (
             "preferred_vendor",
             "plc_vendor",
@@ -508,7 +541,11 @@ def execute_mcp_tool(
             "enclosure_install_type",
         ):
             if field in args and args[field] is not None:
-                setattr(s, field, args[field])
+                updates[field] = args[field]
+        # Validate through the model: raw setattr skipped validation, so an unknown vendor or
+        # out-of-range value was persisted and made the project unloadable afterwards.
+        prj.settings = ProjectSettings.model_validate({**prj.settings.model_dump(), **updates})
+        s = prj.settings
         save_project(prj)
         record_audit_log(prj.tenant_id, prj.id, "MCP_SETTINGS_UPDATED", f"Updated settings ({s.preferred_vendor}/{s.plc_vendor}/{s.standard_profile}) via MCP", actor=actor)
         return _summarize_design(_compute_design(prj))
@@ -546,7 +583,7 @@ def execute_mcp_tool(
         if not req_text:
             raise ValueError("requirement_text is required.")
         design = _compute_design(prj)
-        res = generate_interlock_code(prj, design.plc_channels, req_text, llm_config=get_llm_config())
+        res = generate_interlock_code(design, req_text, llm_cfg=get_llm_config())
         return res.model_dump()
 
     if name == "move_mounting_plate_component":
@@ -563,7 +600,7 @@ def execute_mcp_tool(
             if not tag or "x_mm" not in args or "y_mm" not in args:
                 raise ValueError("Provide tag, x_mm, and y_mm (or reset=true).")
             overrides = dict(prj.layout_overrides)
-            overrides[tag] = {"x_mm": round(float(args["x_mm"]), 1), "y_mm": round(float(args["y_mm"]), 1)}
+            overrides[tag] = {"x_mm": _finite_mm(args["x_mm"], "x_mm"), "y_mm": _finite_mm(args["y_mm"], "y_mm")}
             prj.layout_overrides = overrides
             action = "MCP_LAYOUT_MOVED"
             detail = f"Moved {tag} to ({args['x_mm']}, {args['y_mm']}) mm via MCP"
@@ -584,7 +621,7 @@ def execute_mcp_tool(
             raise ValueError(f"Project not found: {args.get('project_id')}")
         fmt = str(args.get("format", "")).strip()
         custom_macros = list_custom_macros(tenant_id=prj.tenant_id)
-        design = _compute_design(prj)
+        design = _compute_design(prj, custom_macros=custom_macros)
         exporters = {
             "eplan_aml": lambda: (f"{prj.id}_EPLAN.aml", export_eplan_aml(design)),
             "eplan_ema": lambda: generate_eplan_ema_xml(prj, design.load_calculations, custom_macros=custom_macros, target_macro_file=args.get("macro_file")),
@@ -608,7 +645,7 @@ def execute_mcp_tool(
 
 def read_mcp_resource(uri: str) -> dict[str, Any]:
     """Resolve a panelcraft:// MCP resource URI."""
-    init_db()
+    _ensure_db()
     if uri == "panelcraft://tenants":
         return {"uri": uri, "mimeType": "application/json", "text": json.dumps([t.model_dump() for t in list_tenants()], ensure_ascii=False, indent=2)}
     if uri == "panelcraft://projects":
@@ -858,7 +895,7 @@ def get_mcp_server_metadata(base_url: str = "http://localhost:8000") -> dict[str
 
 def run_stdio_server() -> None:
     """Run MCP server over stdin/stdout (newline-delimited JSON-RPC 2.0 per MCP spec)."""
-    init_db()
+    _ensure_db()
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:

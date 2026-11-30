@@ -27,6 +27,9 @@ from backend.models import (
 )
 
 
+# Largest accepted |x|/|y| for a user drag override (mm); far beyond any real mounting plate.
+MAX_OVERRIDE_MM = 100_000.0
+
 WIRE_PRICE_PER_M_KRW: dict[float, int] = {
     0.75: 380,
     1.5: 620,
@@ -507,8 +510,15 @@ def build_panel_layout(
     for comp in components:
         ov = overrides.get(comp.tag)
         if ov and "x_mm" in ov and "y_mm" in ov:
-            comp.x_mm = round(float(ov["x_mm"]), 1)
-            comp.y_mm = round(float(ov["y_mm"]), 1)
+            try:
+                ox, oy = float(ov["x_mm"]), float(ov["y_mm"])
+            except (TypeError, ValueError):
+                continue
+            if not (math.isfinite(ox) and math.isfinite(oy)):
+                continue
+            # Clamp absurd drags so wire-length math (ceil of distances) cannot overflow.
+            comp.x_mm = round(min(max(ox, -MAX_OVERRIDE_MM), MAX_OVERRIDE_MM), 1)
+            comp.y_mm = round(min(max(oy, -MAX_OVERRIDE_MM), MAX_OVERRIDE_MM), 1)
 
     duct_ys = [duct1_y, duct2_y, duct3_y]
     layout_issues, colliding_tags = _detect_layout_issues(components, plate_w, plate_h)

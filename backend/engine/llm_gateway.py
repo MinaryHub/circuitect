@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from backend.i18n import tr
 from backend.models import LlmConfig
 
 
@@ -43,7 +44,10 @@ def test_llm_connection(cfg: LlmConfig) -> dict[str, Any]:
         return {
             "ok": True,
             "provider": "builtin",
-            "message": "오프라인 내장 엔진(결정론적 파서 + SSOT 규칙 생성기)이 활성화되어 있습니다.",
+            "message": tr(
+                "오프라인 내장 엔진(결정론적 파서 + SSOT 규칙 생성기)이 활성화되어 있습니다.",
+                "The offline built-in engine (deterministic parser + SSOT rule generator) is active.",
+            ),
         }
 
     base = cfg.base_url.rstrip("/")
@@ -56,7 +60,10 @@ def test_llm_connection(cfg: LlmConfig) -> dict[str, Any]:
                 return {
                     "ok": True,
                     "provider": "ollama",
-                    "message": f"Ollama 연결 성공 ({len(models)}개 모델 감지)",
+                    "message": tr(
+                        f"Ollama 연결 성공 ({len(models)}개 모델 감지)",
+                        f"Connected to Ollama ({len(models)} models found)",
+                    ),
                     "available_models": models[:10],
                 }
 
@@ -79,13 +86,19 @@ def test_llm_connection(cfg: LlmConfig) -> dict[str, Any]:
         return {
             "ok": True,
             "provider": "openai_compat",
-            "message": f"LLM 엔드포인트 연결 성공 (모델: {cfg.model}, 응답: {reply.strip()[:24]})",
+            "message": tr(
+                f"LLM 엔드포인트 연결 성공 (모델: {cfg.model}, 응답: {reply.strip()[:24]})",
+                f"Connected to LLM endpoint (model: {cfg.model}, reply: {reply.strip()[:24]})",
+            ),
         }
     except Exception as exc:
         return {
             "ok": False,
             "provider": cfg.provider,
-            "message": f"연결 실패 ({exc.__class__.__name__}: {exc}). 오프라인 내장 엔진으로 자동 폴백됩니다.",
+            "message": tr(
+                f"연결 실패 ({exc.__class__.__name__}: {exc}). 오프라인 내장 엔진으로 자동 폴백됩니다.",
+                f"Connection failed ({exc.__class__.__name__}: {exc}). Falling back to the offline built-in engine.",
+            ),
         }
 
 

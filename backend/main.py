@@ -9,6 +9,10 @@ Features:
 
 from __future__ import annotations
 
+import math
+import re
+import urllib.parse
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -24,6 +28,7 @@ from backend.auth import (
     enforce_permission,
     get_optional_user,
     hash_password,
+    is_auth_required,
     verify_password,
 )
 from backend.db import get_db_info
@@ -50,6 +55,7 @@ from backend.exporters import (
     export_terminals_csv,
     export_wire_labels_csv,
 )
+from backend.i18n import reset_lang, set_lang, tr
 from backend.importers import (
     export_catalog_template_csv,
     export_load_template_csv,
@@ -123,6 +129,14 @@ from backend.version import get_app_version, get_runtime_info, read_changelog_en
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
+PRIVILEGED_SELF_REGISTER_ROLES = ("admin", "reviewer")
+
+EXPORT_FORMATS = frozenset({
+    "bom_csv", "io_csv", "terminals_csv", "plc_st", "dxf", "layout_dxf", "layout_svg", "eplan_aml",
+    "eplan_ema", "plcopen_xml", "eplan_parts_csv", "wire_labels_csv", "dossier_html", "package_zip",
+    "fat_md", "svg",
+})
+
 app = FastAPI(
     title="PanelCraft AI — Multi-Tenant Industrial Control Panel SaaS API",
     version=get_app_version(),
@@ -136,9 +150,66 @@ app.add_middleware(
 )
 
 
+def resolve_request_lang(query_string: bytes, headers: list[tuple[bytes, bytes]]) -> str:
+    """Pick the UI language for backend-generated text.
+
+    Priority: ``?lang=`` query param, then ``X-Lang`` header, then ``Accept-Language``
+    (Korean only when it starts with "ko"), else English.
+    """
+    for key, value in urllib.parse.parse_qsl(query_string.decode("latin-1"), keep_blank_values=False):
+        if key == "lang" and value.strip():
+            return value
+    hdrs = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in headers}
+    x_lang = hdrs.get("x-lang", "").strip()
+    if x_lang:
+        return x_lang
+    if hdrs.get("accept-language", "").strip().lower().startswith("ko"):
+        return "ko"
+    return "en"
+
+
+class LanguageMiddleware:
+    """Pure-ASGI middleware binding the request language to ``backend.i18n``'s ContextVar.
+
+    Implemented as raw ASGI (not BaseHTTPMiddleware) so the value is set in the same
+    context the endpoint runs in, and is reset once the whole response has been sent.
+    """
+
+    def __init__(self, asgi_app) -> None:
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        token = set_lang(resolve_request_lang(scope.get("query_string", b""), scope.get("headers", [])))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_lang(token)
+
+
+app.add_middleware(LanguageMiddleware)
+
+
 @app.on_event("startup")
 def _startup() -> None:
     init_db()
+
+
+def _content_disposition(filename: str, disposition: str = "attachment") -> str:
+    """Build a safe Content-Disposition header value.
+
+    Filenames embed user-controlled project IDs / macro names. Raw interpolation let a
+    quote or CR/LF break out of the header (rejected by the server -> 500) and any
+    non-Latin-1 character (e.g. Korean project IDs) crash header encoding. Emit an ASCII
+    fallback plus an RFC 5987 `filename*` carrying the original UTF-8 name.
+    """
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", filename).strip("._") or "download"
+    value = f'{disposition}; filename="{ascii_name}"'
+    if ascii_name != filename:
+        value += f"; filename*=UTF-8''{urllib.parse.quote(filename, safe='')}"
+    return value
 
 
 def _to_user_public(row: dict) -> UserPublic:
@@ -176,7 +247,7 @@ def compute_full_design(
         bom.append(
             BomItem(
                 line_no=next_line,
-                category="판넬 내부 배선 (Panel Wire)",
+                category=tr("판넬 내부 배선 (Panel Wire)", "Panel Internal Wiring"),
                 iec_tags=["-W_INT"],
                 manufacturer="LS Cable / KIV",
                 part_number=f"KIV-{w.wire_sq}SQ",
@@ -238,7 +309,11 @@ def api_auth_login(body: AuthLoginRequest) -> AuthTokenResponse:
 
 
 @app.post("/api/auth/register", response_model=AuthTokenResponse)
-def api_auth_register(body: AuthRegisterRequest) -> AuthTokenResponse:
+def api_auth_register(body: AuthRegisterRequest, user: Optional[dict] = Depends(get_optional_user)) -> AuthTokenResponse:
+    if body.role in PRIVILEGED_SELF_REGISTER_ROLES and is_auth_required():
+        # With enforced auth, open self-registration must not mint admin/reviewer accounts
+        # (that would bypass RBAC entirely); require an existing org manager.
+        enforce_permission(user, "manage_org")
     if get_user_by_email(body.email):
         raise HTTPException(status_code=409, detail="Email is already registered.")
     row = create_user(
@@ -364,8 +439,13 @@ def api_create_tenant(tenant: TenantOrg, user: Optional[dict] = Depends(get_opti
     actor = enforce_permission(user, "manage_org")
     saved = save_tenant(tenant)
     if not list_projects(tenant_id=saved.id):
+        starter_id = f"PRJ-{saved.id[-4:].upper()}01"
+        if get_project(starter_id) is not None:
+            # IDs derived from the last 4 chars collide across tenants (e.g. "bat" -> PRJ-BAT01);
+            # upserting would silently overwrite and re-parent another tenant's project.
+            starter_id = f"{starter_id}-{uuid.uuid4().hex[:4].upper()}"
         starter = Project(
-            id=f"PRJ-{saved.id[-4:].upper()}01",
+            id=starter_id,
             tenant_id=saved.id,
             name=f"{saved.name} Starter Control Panel",
             client=saved.name,
@@ -404,8 +484,6 @@ def api_upsert_custom_macro(
     body: CustomEplanMacroRequest,
     user: Optional[dict] = Depends(get_optional_user),
 ) -> CustomEplanMacro:
-    import uuid
-
     actor = enforce_permission(user, "manage_catalog")
     mid = (body.id or "").strip() or f"EMA-{uuid.uuid4().hex[:6].upper()}"
     item = CustomEplanMacro(
@@ -454,6 +532,8 @@ def api_apply_macro(project_id: str, macro_id: str, user: Optional[dict] = Depen
 
 @app.get("/api/audit", response_model=list[AuditLogEntry])
 def api_list_audit(tenant_id: Optional[str] = None, limit: int = 30) -> list[AuditLogEntry]:
+    # Clamp: negative means "no limit" in SQLite and >2^63 overflowed the driver (500).
+    limit = max(1, min(limit, 500))
     return [AuditLogEntry(**row) for row in list_audit_logs(tenant_id=tenant_id, limit=limit)]
 
 
@@ -493,7 +573,10 @@ def api_update_layout_positions(
     merged = dict(prj.layout_overrides)
     for tag, coords in body.positions.items():
         if "x_mm" in coords and "y_mm" in coords:
-            merged[tag] = {"x_mm": round(float(coords["x_mm"]), 1), "y_mm": round(float(coords["y_mm"]), 1)}
+            x, y = float(coords["x_mm"]), float(coords["y_mm"])
+            if not (math.isfinite(x) and math.isfinite(y)):
+                raise HTTPException(status_code=400, detail=f"Non-finite coordinates for {tag}.")
+            merged[tag] = {"x_mm": round(x, 1), "y_mm": round(y, 1)}
     prj.layout_overrides = merged
     save_project(prj)
     record_audit_log(prj.tenant_id, prj.id, "LAYOUT_MOVED", f"Updated 2D positions for {', '.join(body.positions.keys())}", actor=actor)
@@ -535,7 +618,10 @@ async def api_import_loads(
     if not prj:
         raise HTTPException(status_code=404, detail="Project not found.")
     raw = await file.read()
-    units, skipped, warnings = parse_loads_file(file.filename or "loads.csv", raw)
+    try:
+        units, skipped, warnings = parse_loads_file(file.filename or "loads.csv", raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not units:
         raise HTTPException(status_code=400, detail="No valid load rows found. " + "; ".join(warnings))
     if mode == "append":
@@ -561,7 +647,10 @@ async def api_import_catalog(
 ) -> ImportCatalogResponse:
     actor = enforce_permission(user, "manage_catalog")
     raw = await file.read()
-    items, warnings = parse_catalog_file(file.filename or "catalog.csv", raw)
+    try:
+        items, warnings = parse_catalog_file(file.filename or "catalog.csv", raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not items:
         raise HTTPException(status_code=400, detail="No valid catalog rows found. " + "; ".join(warnings))
     all_items = upsert_custom_catalog_items(items, tenant_id=tenant_id)
@@ -667,6 +756,9 @@ class RevisionStatusRequest(BaseModel):
     status: str
 
 
+REVISION_STATUSES = ("Draft", "In Review", "Released")
+
+
 @app.get("/api/projects/{project_id}/revisions", response_model=list[RevisionRecord])
 def api_list_revisions(project_id: str) -> list[RevisionRecord]:
     return list_revisions(project_id)
@@ -679,6 +771,8 @@ def api_create_revision(
     user: Optional[dict] = Depends(get_optional_user),
 ) -> RevisionRecord:
     actor = enforce_permission(user, "create_revision")
+    if body.status not in REVISION_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid status.")
     if body.status == "Released":
         enforce_permission(user, "release_revision")
     prj = get_project(project_id)
@@ -719,7 +813,7 @@ def api_update_revision_status(
     rev = get_revision(rev_id)
     if not rev or rev.project_id != project_id:
         raise HTTPException(status_code=404, detail="Revision not found.")
-    if body.status not in ("Draft", "In Review", "Released"):
+    if body.status not in REVISION_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid status.")
     updated = update_revision_status(rev_id, body.status)
     assert updated is not None
@@ -769,6 +863,9 @@ def api_export(
     thermal: Optional[bool] = False,
     macro_file: Optional[str] = None,
 ) -> Response:
+    if fmt not in EXPORT_FORMATS:
+        # Reject before running the full design pipeline for an unknown format.
+        raise HTTPException(status_code=400, detail=f"Unsupported export format: {fmt}")
     prj = get_project(project_id)
     if not prj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -776,44 +873,46 @@ def api_export(
     design = compute_full_design(prj, custom_macros=custom_macros)
 
     if fmt == "bom_csv":
-        return Response(content=export_bom_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{project_id}_BOM.csv"'})
+        return Response(content=export_bom_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_BOM.csv")})
     if fmt == "io_csv":
-        return Response(content=export_io_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{project_id}_IO_LIST.csv"'})
+        return Response(content=export_io_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_IO_LIST.csv")})
     if fmt == "terminals_csv":
-        return Response(content=export_terminals_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{project_id}_TERMINALS.csv"'})
+        return Response(content=export_terminals_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_TERMINALS.csv")})
     if fmt == "plc_st":
-        return PlainTextResponse(content=design.plc_st_code, headers={"Content-Disposition": f'attachment; filename="{project_id}_MainControl.st"'})
+        return PlainTextResponse(content=design.plc_st_code, headers={"Content-Disposition": _content_disposition(f"{project_id}_MainControl.st")})
     if fmt == "dxf":
-        return PlainTextResponse(content=export_project_dxf(design), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{project_id}_Schematic.dxf"'})
+        return PlainTextResponse(content=export_project_dxf(design), media_type="application/dxf", headers={"Content-Disposition": _content_disposition(f"{project_id}_Schematic.dxf")})
     if fmt == "layout_dxf":
-        return PlainTextResponse(content=export_project_layout_dxf(design), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{project_id}_MountingPlate_2D.dxf"'})
+        return PlainTextResponse(content=export_project_layout_dxf(design), media_type="application/dxf", headers={"Content-Disposition": _content_disposition(f"{project_id}_MountingPlate_2D.dxf")})
     if fmt == "layout_svg":
         svg = design.panel_layout.svg_thermal if thermal else design.panel_layout.svg
-        return Response(content=svg, media_type="image/svg+xml", headers={"Content-Disposition": f'attachment; filename="{project_id}_MountingPlate_2D.svg"'})
+        return Response(content=svg, media_type="image/svg+xml", headers={"Content-Disposition": _content_disposition(f"{project_id}_MountingPlate_2D.svg")})
     if fmt == "eplan_aml":
-        return Response(content=export_eplan_aml(design), media_type="application/xml; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{project_id}_EPLAN.aml"'})
+        return Response(content=export_eplan_aml(design), media_type="application/xml; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_EPLAN.aml")})
     if fmt == "eplan_ema":
         ema_fname, ema_xml = generate_eplan_ema_xml(
             design.project, design.load_calculations, custom_macros=custom_macros, target_macro_file=macro_file
         )
-        return Response(content=ema_xml, media_type="application/xml; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{ema_fname}"'})
+        return Response(content=ema_xml, media_type="application/xml; charset=utf-8", headers={"Content-Disposition": _content_disposition(ema_fname)})
     if fmt == "plcopen_xml":
-        return Response(content=export_plcopen_xml(design), media_type="application/xml; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{project_id}_PLCopen.xml"'})
+        return Response(content=export_plcopen_xml(design), media_type="application/xml; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_PLCopen.xml")})
     if fmt == "eplan_parts_csv":
-        return Response(content=export_eplan_parts_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{project_id}_EPLAN_Parts.csv"'})
+        return Response(content=export_eplan_parts_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_EPLAN_Parts.csv")})
     if fmt == "wire_labels_csv":
-        return Response(content=export_wire_labels_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{project_id}_WireMarkers_Labels.csv"'})
+        return Response(content=export_wire_labels_csv(design), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_WireMarkers_Labels.csv")})
     if fmt == "dossier_html":
-        return Response(content=export_engineering_dossier_html(design), media_type="text/html; charset=utf-8", headers={"Content-Disposition": f'inline; filename="{project_id}_Engineering_Report.html"'})
+        return Response(content=export_engineering_dossier_html(design), media_type="text/html; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_Engineering_Report.html", "inline")})
     if fmt == "package_zip":
         record_audit_log(prj.tenant_id, prj.id, "PACKAGE_EXPORTED", f"Downloaded full engineering package ZIP ({len(design.schematic_sheets)} sheets, {len(design.bom)} BOM items)")
-        return Response(content=export_full_package_zip(design, custom_macros=custom_macros), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{project_id}_Engineering_Package.zip"'})
+        return Response(content=export_full_package_zip(design, custom_macros=custom_macros), media_type="application/zip", headers={"Content-Disposition": _content_disposition(f"{project_id}_Engineering_Package.zip")})
     if fmt == "fat_md":
-        return PlainTextResponse(content=export_fat_checklist_md(design), media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{project_id}_FAT_Checklist.md"'})
+        return PlainTextResponse(content=export_fat_checklist_md(design), media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": _content_disposition(f"{project_id}_FAT_Checklist.md")})
     if fmt == "svg":
+        if not design.schematic_sheets:
+            raise HTTPException(status_code=404, detail="No schematic sheets generated.")
         idx = max(0, min((sheet or 1) - 1, len(design.schematic_sheets) - 1))
         sh = design.schematic_sheets[idx]
-        return Response(content=sh.svg, media_type="image/svg+xml", headers={"Content-Disposition": f'attachment; filename="{project_id}_{sh.code}.svg"'})
+        return Response(content=sh.svg, media_type="image/svg+xml", headers={"Content-Disposition": _content_disposition(f"{project_id}_{sh.code}.svg")})
     raise HTTPException(status_code=400, detail=f"Unsupported export format: {fmt}")
 
 

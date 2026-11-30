@@ -270,7 +270,8 @@ class TestPanelCraftEngine(unittest.TestCase):
         from backend.updater import build_github_links
         from backend.version import get_app_version, is_newer_version, read_changelog_entries
 
-        self.assertEqual(get_app_version(), "0.8.0")
+        expected = (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertEqual(get_app_version(), expected)
         self.assertTrue(is_newer_version("0.9.0", "0.8.0"))
         self.assertFalse(is_newer_version("0.8.0", "0.8.0"))
         self.assertGreaterEqual(len(read_changelog_entries()), 8)

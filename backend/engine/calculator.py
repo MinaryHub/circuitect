@@ -19,6 +19,7 @@ from backend.catalog import (
     select_wire_sq,
     sq_to_awg,
 )
+from backend.i18n import tr
 from backend.models import (
     BomItem,
     CustomCatalogItem,
@@ -51,6 +52,66 @@ EPLAN_MACRO_MAP: dict[str, str] = {
 }
 
 
+# BOM category labels (Korean, English). Resolved at call time so the request
+# language (backend.i18n) applies; the keys are internal only.
+_BOM_CATEGORIES: dict[str, tuple[str, str]] = {
+    "MAIN_MCCB": ("주 차단기 (Main MCCB)", "Main Breaker (MCCB)"),
+    "TRANSFORMER": ("강압 변압기 (Transformer)", "Step-Down Transformer"),
+    "SPD": ("서지 보호기 (SPD)", "Surge Protective Device (SPD)"),
+    "MCCB": ("차단기 (MCCB)", "Circuit Breaker (MCCB)"),
+    "VFD": ("인버터 (VFD)", "Inverter (VFD)"),
+    "SERVO": ("서보 드라이브", "Servo Drive"),
+    "EMI": ("노이즈 필터 (EMI)", "EMI Noise Filter"),
+    "MC": ("전자접촉기 (MC)", "Contactor (MC)"),
+    "THR": ("열동계전기 (THR)", "Thermal Overload Relay (THR)"),
+    "SSR": ("SSR / 접촉기", "SSR / Contactor"),
+    "TEMP_CTRL": ("온도조절기", "Temperature Controller"),
+    "SAFETY_RELAY": ("안전 릴레이", "Safety Relay"),
+    "SAFETY_MC": ("안전 이중화 접촉기", "Redundant Safety Contactor"),
+    "ESTOP": ("비상정지 스위치", "Emergency Stop Switch"),
+    "CP": ("서킷 프로텍터 (CP)", "Circuit Protector (CP)"),
+    "RELAY": ("릴레이 보드", "Relay Board"),
+    "SUPPRESSOR": ("서지 억제기", "Surge Suppressor"),
+    "SENSOR_TB": ("센서 분배 단자대", "Sensor Distribution Terminal Block"),
+    "TB": ("단자대 (Terminal Block)", "Terminal Block"),
+    "ENCLOSURE": ("제어반 외함", "Control Panel Enclosure"),
+    "VENT": ("방열 액세서리", "Ventilation Accessory"),
+    "FAN": ("냉각 팬", "Cooling Fan"),
+    "COOLER": ("판넬 쿨러", "Enclosure Air Conditioner"),
+}
+
+# Display order of BOM lines; entries not in _BOM_CATEGORIES are literal labels.
+_BOM_CATEGORY_ORDER: tuple[str, ...] = (
+    "MAIN_MCCB",
+    "TRANSFORMER",
+    "SPD",
+    "MCCB",
+    "VFD",
+    "SERVO",
+    "EMI",
+    "MC",
+    "THR",
+    "SSR",
+    "SAFETY_RELAY",
+    "SAFETY_MC",
+    "ESTOP",
+    "SMPS (DC24V)",
+    "CP",
+)
+
+
+# Any localized label -> Korean label (stable, language-independent sort key).
+_BOM_CATEGORY_KO: dict[str, str] = {
+    label: ko for ko, en in _BOM_CATEGORIES.values() for label in (ko, en)
+}
+
+
+def _bom_cat(key: str) -> str:
+    """Localized BOM category label for the current request language."""
+    ko, en = _BOM_CATEGORIES[key]
+    return tr(ko, en)
+
+
 def _match_custom(
     custom_catalog: list[CustomCatalogItem],
     category: str,
@@ -64,6 +125,36 @@ def _match_custom(
         return None
     candidates.sort(key=lambda x: x.rated_value)
     return candidates[0]
+
+
+AC_POWER_LOAD_TYPES = ("motor_dol", "motor_inv", "servo", "heater")
+
+
+def _ac_unit_current(load, sys_v: int, sys_p: int) -> tuple[float, int, int, float, float]:
+    """Per-unit rated current of an AC power load. Returns (unit_in_a, v, phases, pf, eff)."""
+    v = load.voltage if load.voltage > 0 else sys_v
+    ph = load.phases if load.phases in (1, 3) else sys_p
+    pf, eff = (1.0, 1.0) if load.load_type == "heater" else (load.power_factor, load.efficiency)
+    if ph == 3:
+        unit_in = (load.power_kw * 1000.0) / (math.sqrt(3) * v * pf * eff)
+    else:
+        unit_in = (load.power_kw * 1000.0) / (v * pf * eff)
+    return unit_in, v, ph, pf, eff
+
+
+def _bus_scale(v: int, ph: int, sys_v: int, sys_p: int) -> float:
+    return (v / sys_v) if ph == sys_p else (v / (sys_v * math.sqrt(3)))
+
+
+def _total_ac_demand_current_a(project: Project, sys_v: int, sys_p: int) -> float:
+    """Total AC demand current of all motor/heater loads reflected to the main bus."""
+    total = 0.0
+    for load in project.loads:
+        if load.load_type not in AC_POWER_LOAD_TYPES:
+            continue
+        unit_in, v, ph, _, _ = _ac_unit_current(load, sys_v, sys_p)
+        total += unit_in * max(load.quantity, 1) * load.demand_factor * _bus_scale(v, ph, sys_v, sys_p)
+    return total
 
 
 def _compute_iec60909_short_circuit(
@@ -143,8 +234,11 @@ def _compute_iec60890_thermal(
         part = "SK 3237.200"
         cap_w = int(round(natural_w))
         cooled_temp = round(uncooled_temp, 1)
-        sol = f"IEC 60890 자연 대류 방열 충분 (유효면적 {ae:.2f}m², 자연방열 {natural_w:.0f}W ≥ {total_heat_w:.0f}W)"
-        bom_item = ("방열 액세서리", "Rittal", part, "필터 루버 벤트 세트 (자연대류)", 2, 32000, 3, "-E_VENT")
+        sol = tr(
+            f"IEC 60890 자연 대류 방열 충분 (유효면적 {ae:.2f}m², 자연방열 {natural_w:.0f}W ≥ {total_heat_w:.0f}W)",
+            f"IEC 60890 natural convection sufficient (effective surface {ae:.2f} m², natural dissipation {natural_w:.0f} W ≥ {total_heat_w:.0f} W)",
+        )
+        bom_item = (_bom_cat("VENT"), "Rittal", part, tr("필터 루버 벤트 세트 (자연대류)", "Louvred vent filter set (natural convection)"), 2, 32000, 3, "-E_VENT")
     elif ambient_c <= max_internal_c - 7.0 and net_cool_w <= 550.0:
         mode = "FILTER_FAN"
         if req_airflow <= 150.0:
@@ -152,8 +246,15 @@ def _compute_iec60890_thermal(
         else:
             part, fan_flow, price, cap_w = "SK 3243.100", 550, 320000, 950
         cooled_temp = round(min(max_internal_c - 2.5, ambient_c + (3.1 * net_cool_w) / max(fan_flow, 100.0) + 2.5), 1)
-        sol = f"IEC 60890 강제 필터 팬 ({part}, {fan_flow} m³/h | 필요풍량 {req_airflow} m³/h, 순냉각 {net_cool_w:.0f}W)"
-        bom_item = ("냉각 팬", "Rittal", part, f"TopTherm 필터팬 {fan_flow} m³/h + 배기필터", 1, price, 4, "-M_FAN1")
+        sol = tr(
+            f"IEC 60890 강제 필터 팬 ({part}, {fan_flow} m³/h | 필요풍량 {req_airflow} m³/h, 순냉각 {net_cool_w:.0f}W)",
+            f"IEC 60890 forced-air filter fan ({part}, {fan_flow} m³/h | required airflow {req_airflow} m³/h, net cooling {net_cool_w:.0f} W)",
+        )
+        bom_item = (
+            _bom_cat("FAN"), "Rittal", part,
+            tr(f"TopTherm 필터팬 {fan_flow} m³/h + 배기필터", f"TopTherm filter fan {fan_flow} m³/h + exhaust filter"),
+            1, price, 4, "-M_FAN1",
+        )
     else:
         mode = "PANEL_AC"
         req_ac_w = max(500.0, net_cool_w * 1.25 if ambient_c < max_internal_c else total_heat_w * 1.25)
@@ -166,8 +267,15 @@ def _compute_iec60890_thermal(
         else:
             part, cap_w, price = "SK 3188.940", 2500, 2980000
         cooled_temp = round(min(max_internal_c - 5.0, 35.0), 1)
-        sol = f"IEC 60890 밀폐형 판넬 에어컨 ({part}, 냉각능력 {cap_w}W | 미냉각 시 {uncooled_temp:.1f}°C)"
-        bom_item = ("판넬 쿨러", "Rittal", part, f"Blue e+ 제어반 냉각기 {cap_w}W (IP55 밀폐)", 1, price, 10, "-A_COOL1")
+        sol = tr(
+            f"IEC 60890 밀폐형 판넬 에어컨 ({part}, 냉각능력 {cap_w}W | 미냉각 시 {uncooled_temp:.1f}°C)",
+            f"IEC 60890 closed-loop enclosure air conditioner ({part}, cooling capacity {cap_w} W | {uncooled_temp:.1f}°C uncooled)",
+        )
+        bom_item = (
+            _bom_cat("COOLER"), "Rittal", part,
+            tr(f"Blue e+ 제어반 냉각기 {cap_w}W (IP55 밀폐)", f"Blue e+ enclosure cooling unit {cap_w} W (IP55 sealed)"),
+            1, price, 10, "-A_COOL1",
+        )
 
     analysis = ThermalAnalysis(
         enclosure_w_mm=enc_w_mm,
@@ -322,6 +430,11 @@ def compute_electrical_and_bom(
     total_dc24v_a = 0.0
     total_heat_w = 0.0
 
+    # Safety contactors (-K_S1/-K_S2) interrupt the whole AC power section, so size them from
+    # the complete motor/heater demand. Previously the running total at the time the safety
+    # row was reached was used, so listing the safety circuit first undersized them to 18A.
+    safety_ac_demand_a = _total_ac_demand_current_a(project, sys_v, sys_p)
+
     q_idx = 1
     k_idx = 1
     m_idx = 1
@@ -337,16 +450,11 @@ def compute_electrical_and_bom(
         if load.load_type in ("motor_dol", "motor_inv", "servo", "heater"):
             unit_kw = load.power_kw
             total_kw = unit_kw * qty
-            v = load.voltage if load.voltage > 0 else sys_v
-            ph = load.phases if load.phases in (1, 3) else sys_p
-
-            pf, eff = (1.0, 1.0) if load.load_type == "heater" else (load.power_factor, load.efficiency)
+            unit_in, v, ph, pf, eff = _ac_unit_current(load, sys_v, sys_p)
 
             if ph == 3:
-                unit_in = (unit_kw * 1000.0) / (math.sqrt(3) * v * pf * eff)
                 formula = f"I = ({unit_kw}kW × 1000) / (√3 × {v}V × {pf:.2f} × {eff:.2f}) = {unit_in:.2f}A"
             else:
-                unit_in = (unit_kw * 1000.0) / (v * pf * eff)
                 formula = f"I = ({unit_kw}kW × 1000) / ({v}V × {pf:.2f} × {eff:.2f}) = {unit_in:.2f}A"
 
             design_a = unit_in * 1.25
@@ -371,7 +479,7 @@ def compute_electrical_and_bom(
             brk, brk_status = pick_breaker(breaker_req)
             q_tag = f"-Q{q_idx}" if qty == 1 else f"-Q{q_idx}..Q{q_idx + qty - 1}"
             q_idx += qty
-            add_bom("차단기 (MCCB)", brk.vendor, brk.part_number, brk.spec, qty, brk.price_krw, brk.lead_days, q_tag, brk_status)
+            add_bom(_bom_cat("MCCB"), brk.vendor, brk.part_number, brk.spec, qty, brk.price_krw, brk.lead_days, q_tag, brk_status)
 
             mc_part: str | None = None
             drv_part: str | None = None
@@ -385,8 +493,8 @@ def compute_electrical_and_bom(
                 k_idx += qty
                 dev_tag = f"-M{m_idx}" if qty == 1 else f"-M{m_idx}..M{m_idx + qty - 1}"
                 m_idx += qty
-                add_bom("전자접촉기 (MC)", mc.vendor, mc.part_number, mc.spec, qty, mc.price_krw, mc.lead_days, k_tag, mc_status)
-                add_bom("열동계전기 (THR)", mc.vendor, f"MT-{mc.rated_a} ({unit_in:.1f}A)", f"과부하 계전기 설정 {unit_in:.1f}A", qty, 24000, 3, f"-F{m_idx}")
+                add_bom(_bom_cat("MC"), mc.vendor, mc.part_number, mc.spec, qty, mc.price_krw, mc.lead_days, k_tag, mc_status)
+                add_bom(_bom_cat("THR"), mc.vendor, f"MT-{mc.rated_a} ({unit_in:.1f}A)", tr(f"과부하 계전기 설정 {unit_in:.1f}A", f"Overload relay set to {unit_in:.1f} A"), qty, 24000, 3, f"-F{m_idx}")
                 dc24_a = 0.12 * qty
                 heat_w += (mc.heat_w + 3.0) * qty
 
@@ -397,9 +505,9 @@ def compute_electrical_and_bom(
                 u_idx += qty
                 dev_tag = f"-M{m_idx}" if qty == 1 else f"-M{m_idx}..M{m_idx + qty - 1}"
                 m_idx += qty
-                add_bom("인버터 (VFD)", drv.vendor, drv.part_number, drv.spec, qty, drv.price_krw, drv.lead_days, u_tag, drv_status)
+                add_bom(_bom_cat("VFD"), drv.vendor, drv.part_number, drv.spec, qty, drv.price_krw, drv.lead_days, u_tag, drv_status)
                 if load.has_emi_filter:
-                    add_bom("노이즈 필터 (EMI)", "Schaffner", f"FN3258-{int(max(7, math.ceil(unit_in)))}A", "3상 인버터 입력 EMI 필터", qty, 85000, 5, f"-Z{u_idx}")
+                    add_bom(_bom_cat("EMI"), "Schaffner", f"FN3258-{int(max(7, math.ceil(unit_in)))}A", tr("3상 인버터 입력 EMI 필터", "3-phase inverter input EMI filter"), qty, 85000, 5, f"-Z{u_idx}")
                 dc24_a = 0.08 * qty
                 heat_w += (unit_kw * 1000.0 * 0.035) * qty
 
@@ -410,7 +518,7 @@ def compute_electrical_and_bom(
                 u_idx += qty
                 dev_tag = f"-M{m_idx}" if qty == 1 else f"-M{m_idx}..M{m_idx + qty - 1}"
                 m_idx += qty
-                add_bom("서보 드라이브", drv.vendor, drv.part_number, drv.spec, qty, drv.price_krw, drv.lead_days, u_tag, drv_status)
+                add_bom(_bom_cat("SERVO"), drv.vendor, drv.part_number, drv.spec, qty, drv.price_krw, drv.lead_days, u_tag, drv_status)
                 dc24_a = 0.25 * qty
                 heat_w += (unit_kw * 1000.0 * 0.042 + 12.0) * qty
 
@@ -421,15 +529,15 @@ def compute_electrical_and_bom(
                 k_idx += qty
                 dev_tag = f"-E{e_idx}" if qty == 1 else f"-E{e_idx}..E{e_idx + qty - 1}"
                 e_idx += qty
-                add_bom("SSR / 접촉기", mc.vendor, mc.part_number, f"히터 제어용 {mc.spec}", qty, mc.price_krw, mc.lead_days, k_tag, mc_status)
-                add_bom("온도조절기", "Autonics", "TK4S-14RN", "PID 디지털 온도조절기 48x48", qty, 58000, 2, f"-B{b_idx}")
+                add_bom(_bom_cat("SSR"), mc.vendor, mc.part_number, tr(f"히터 제어용 {mc.spec}", f"Heater control: {mc.spec}"), qty, mc.price_krw, mc.lead_days, k_tag, mc_status)
+                add_bom(_bom_cat("TEMP_CTRL"), "Autonics", "TK4S-14RN", tr("PID 디지털 온도조절기 48x48", "PID digital temperature controller 48x48"), qty, 58000, 2, f"-B{b_idx}")
                 b_idx += qty
                 dc24_a = 0.10 * qty
                 heat_w += mc.heat_w * qty
 
             total_connected_kw += total_kw
             total_demand_kw += total_kw * load.demand_factor
-            bus_scale = (v / sys_v) if ph == sys_p else (v / (sys_v * math.sqrt(3)))
+            bus_scale = _bus_scale(v, ph, sys_v, sys_p)
             total_rated_ac_a += (unit_in * qty) * bus_scale
             total_demand_ac_a += (unit_in * qty * load.demand_factor) * bus_scale
             max_starting_delta_a = max(max_starting_delta_a, (start_a - unit_in) * bus_scale)
@@ -471,11 +579,11 @@ def compute_electrical_and_bom(
             y_idx += qty
             cp_a = max(2, int(math.ceil(design_a / 2.0) * 2))
             cp_part = f"CP-2P-{cp_a}A (DC24V)"
-            add_bom("서킷 프로텍터 (CP)", vendor, cp_part, f"DC24V 제어회로 보호용 {cp_a}A", 1, 26000, 3, f"-F{q_idx}")
+            add_bom(_bom_cat("CP"), vendor, cp_part, tr(f"DC24V 제어회로 보호용 {cp_a}A", f"24 VDC control circuit protection {cp_a} A"), 1, 26000, 3, f"-F{q_idx}")
             q_idx += 1
-            add_bom("릴레이 보드", "Omron", "G2R-1-SN DC24V", "중간 릴레이 + 소켓 세트 (솔레노이드 구동)", qty, 9500, 2, dev_tag)
+            add_bom(_bom_cat("RELAY"), "Omron", "G2R-1-SN DC24V", tr("중간 릴레이 + 소켓 세트 (솔레노이드 구동)", "Interface relay + socket set (solenoid drive)"), qty, 9500, 2, dev_tag)
             if load.has_surge_suppressor:
-                add_bom("서지 억제기", "Phoenix Contact", "PLC-RSC-24DC/21", "플라이백 다이오드 내장 서지 보호", qty, 4500, 2, dev_tag)
+                add_bom(_bom_cat("SUPPRESSOR"), "Phoenix Contact", "PLC-RSC-24DC/21", tr("플라이백 다이오드 내장 서지 보호", "Surge protection with integrated flyback diode"), qty, 4500, 2, dev_tag)
 
             heat_w = qty * 1.2
             total_dc24v_a += grp_a
@@ -501,7 +609,10 @@ def compute_electrical_and_bom(
                     breaker_part=cp_part,
                     dc24v_current_a=round(grp_a, 2),
                     heat_loss_w=round(heat_w, 1),
-                    formula_trace=f"I_dc24 = {qty}ea × 0.18A = {grp_a:.2f}A (동시율 100% 기준)",
+                    formula_trace=tr(
+                        f"I_dc24 = {qty}ea × 0.18A = {grp_a:.2f}A (동시율 100% 기준)",
+                        f"I_dc24 = {qty}ea × 0.18A = {grp_a:.2f}A (100% simultaneity)",
+                    ),
                 )
             )
 
@@ -512,9 +623,9 @@ def compute_electrical_and_bom(
             dev_tag = f"-B{b_idx}..B{b_idx + qty - 1}"
             b_idx += qty
             cp_part = "CP-2P-4A (DC24V)"
-            add_bom("서킷 프로텍터 (CP)", vendor, cp_part, "DC24V 센서 전원 보호용 4A", 1, 24000, 3, f"-F{q_idx}")
+            add_bom(_bom_cat("CP"), vendor, cp_part, tr("DC24V 센서 전원 보호용 4A", "24 VDC sensor supply protection 4 A"), 1, 24000, 3, f"-F{q_idx}")
             q_idx += 1
-            add_bom("센서 분배 단자대", "Phoenix Contact", "PT 2.5-3L", "3단 센서용 푸시인 단자대", qty, 3200, 2, dev_tag)
+            add_bom(_bom_cat("SENSOR_TB"), "Phoenix Contact", "PT 2.5-3L", tr("3단 센서용 푸시인 단자대", "3-level push-in sensor terminal block"), qty, 3200, 2, dev_tag)
 
             total_dc24v_a += grp_a
             total_heat_w += qty * 0.25
@@ -550,11 +661,17 @@ def compute_electrical_and_bom(
             )
             dev_tag = f"-K_SAF{saf_idx}"
             saf_idx += 1
-            add_bom("안전 릴레이", vendor, saf_pn, f"{saf_spec} ({lvl})", 1, saf_price, saf_lead, dev_tag)
-            add_bom("비상정지 스위치", "IDEC", "XW1E-BV402M-R", f"Ø22 2NC 강제개리 비상정지 ({qty}개소)", qty, 28000, 3, f"-S_EMG1..{qty}")
+            add_bom(_bom_cat("SAFETY_RELAY"), vendor, saf_pn, f"{saf_spec} ({lvl})", 1, saf_price, saf_lead, dev_tag)
+            add_bom(
+                _bom_cat("ESTOP"), "IDEC", "XW1E-BV402M-R",
+                tr(f"Ø22 2NC 강제개리 비상정지 ({qty}개소)", f"Ø22 2NC direct-opening emergency stop ({qty} locations)"),
+                qty, 28000, 3, f"-S_EMG1..{qty}")
             if lvl in ("PLd", "PLe"):
-                mc_saf, mc_saf_status = pick_contactor(max(18.0, total_demand_ac_a * 0.6))
-                add_bom("안전 이중화 접촉기", mc_saf.vendor, mc_saf.part_number, f"이중화 차단용 {mc_saf.spec} (EDM 피드백)", 2, mc_saf.price_krw, mc_saf.lead_days, "-K_S1, -K_S2", mc_saf_status)
+                mc_saf, mc_saf_status = pick_contactor(max(18.0, safety_ac_demand_a * 0.6))
+                add_bom(
+                    _bom_cat("SAFETY_MC"), mc_saf.vendor, mc_saf.part_number,
+                    tr(f"이중화 차단용 {mc_saf.spec} (EDM 피드백)", f"Redundant disconnection {mc_saf.spec} (EDM feedback)"),
+                    2, mc_saf.price_krw, mc_saf.lead_days, "-K_S1, -K_S2", mc_saf_status)
                 heat_w = 8.0 + mc_saf.heat_w * 2
                 dc24_a = 0.45
             else:
@@ -585,7 +702,10 @@ def compute_electrical_and_bom(
                     contactor_part="Dual Safety MC" if lvl in ("PLd", "PLe") else "Single Safety MC",
                     dc24v_current_a=round(dc24_a, 2),
                     heat_loss_w=round(heat_w, 1),
-                    formula_trace=f"ISO 13849-1 {lvl} 기준 이중화 2NC + 안전릴레이 + EDM 피드백",
+                    formula_trace=tr(
+                        f"ISO 13849-1 {lvl} 기준 이중화 2NC + 안전릴레이 + EDM 피드백",
+                        f"ISO 13849-1 {lvl}: redundant 2NC + safety relay + EDM feedback",
+                    ),
                 )
             )
 
@@ -622,11 +742,11 @@ def compute_electrical_and_bom(
         )
         if lv220_kw > 0:
             req_kva = max(1.0, (lv220_kw / 0.85) * 1.25)
-            tr = select_control_transformer(req_kva)
-            tr_part = tr.part_number
-            tr_kva = tr.kva
-            add_bom("강압 변압기 (Transformer)", tr.vendor, tr.part_number, tr.spec, 1, tr.price_krw, tr.lead_days, "-T1")
-            total_heat_w += tr.heat_w
+            xfmr = select_control_transformer(req_kva)
+            tr_part = xfmr.part_number
+            tr_kva = xfmr.kva
+            add_bom(_bom_cat("TRANSFORMER"), xfmr.vendor, xfmr.part_number, xfmr.spec, 1, xfmr.price_krw, xfmr.lead_days, "-T1")
+            total_heat_w += xfmr.heat_w
 
     smps_ac_a = (smps.output_w / 0.88) / max(sys_v, 220)
     total_demand_ac_a += smps_ac_a
@@ -635,26 +755,26 @@ def compute_electrical_and_bom(
     main_brk, main_brk_status = pick_breaker(main_req_a)
     main_wire_sq, _ = select_wire_sq(max(total_demand_ac_a * 1.25, 10.0), sys_v, sys_p, 10.0, ambient, max_vdrop_pct=2.0)
 
-    add_bom("주 차단기 (Main MCCB)", main_brk.vendor, main_brk.part_number, f"주전원 {main_brk.spec}", 1, main_brk.price_krw, main_brk.lead_days, "-Q0", main_brk_status)
-    add_bom("서지 보호기 (SPD)", "Phoenix Contact", "VAL-MS 320/3+1", "Type 2 3상 서지 보호기 (40kA)", 1, 165000, 4, "-F0")
+    add_bom(_bom_cat("MAIN_MCCB"), main_brk.vendor, main_brk.part_number, tr(f"주전원 {main_brk.spec}", f"Main incoming supply {main_brk.spec}"), 1, main_brk.price_krw, main_brk.lead_days, "-Q0", main_brk_status)
+    add_bom(_bom_cat("SPD"), "Phoenix Contact", "VAL-MS 320/3+1", tr("Type 2 3상 서지 보호기 (40kA)", "Type 2 3-phase surge protective device (40 kA)"), 1, 165000, 4, "-F0")
     total_heat_w += main_brk.heat_w
 
     tb_qty = max(20, len(project.loads) * 6)
-    add_bom("단자대 (Terminal Block)", "Phoenix Contact", "UT 4 / PT 2.5 MIX", "동력/제어 배선 단자대 + 엔드브라켓", tb_qty, 1800, 2, "-X1, -X2")
+    add_bom(_bom_cat("TB"), "Phoenix Contact", "UT 4 / PT 2.5 MIX", tr("동력/제어 배선 단자대 + 엔드브라켓", "Power/control wiring terminal blocks + end brackets"), tb_qty, 1800, 2, "-X1, -X2")
 
     # Select enclosure first so IEC 60890 thermal analysis uses exact enclosure geometry
     complexity_score = sum(l.quantity for l in project.loads if l.load_type in ("motor_dol", "motor_inv", "servo", "heater")) * 2 + len(plc_modules)
     if complexity_score <= 8 and total_connected_kw <= 15:
         enc_w, enc_h, enc_d = 800, 1200, 400
-        enc_size, enc_part, enc_price = "800 × 1200 × 400 mm (벽부/자립형)", "Rittal AX 1280.000", 620000
+        enc_size, enc_part, enc_price = tr("800 × 1200 × 400 mm (벽부/자립형)", "800 × 1200 × 400 mm (wall-mounted/free-standing)"), "Rittal AX 1280.000", 620000
     elif complexity_score <= 18 and total_connected_kw <= 45:
         enc_w, enc_h, enc_d = 1000, 1800, 500
-        enc_size, enc_part, enc_price = "1000 × 1800 × 500 mm (자립형 1면)", "Rittal VX 8085.000", 1280000
+        enc_size, enc_part, enc_price = tr("1000 × 1800 × 500 mm (자립형 1면)", "1000 × 1800 × 500 mm (free-standing, single bay)"), "Rittal VX 8085.000", 1280000
     else:
         enc_w, enc_h, enc_d = 1600, 2000, 600
-        enc_size, enc_part, enc_price = "1600 × 2000 × 600 mm (자립형 2면)", "Rittal VX 8606.000", 2350000
+        enc_size, enc_part, enc_price = tr("1600 × 2000 × 600 mm (자립형 2면)", "1600 × 2000 × 600 mm (free-standing, two bays)"), "Rittal VX 8606.000", 2350000
 
-    add_bom("제어반 외함", "Rittal", enc_part, f"IP55 분체도장 외함 {enc_size}", 1, enc_price, 7, "=A1+P1")
+    add_bom(_bom_cat("ENCLOSURE"), "Rittal", enc_part, tr(f"IP55 분체도장 외함 {enc_size}", f"IP55 powder-coated enclosure {enc_size}"), 1, enc_price, 7, "=A1+P1")
 
     # IEC 60890 Precision Thermal & Cooling Analysis
     thermal_analysis, cooling_sol, cool_bom = _compute_iec60890_thermal(
@@ -726,28 +846,13 @@ def compute_electrical_and_bom(
     non_cnt = sum(1 for s in selectivity_checks if s.coordination_status == "NON_SELECTIVE")
     sel_summary = f"TOTAL {tot_cnt} / PARTIAL {part_cnt} / NON-SEL {non_cnt}"
 
-    category_order = [
-        "주 차단기 (Main MCCB)",
-        "강압 변압기 (Transformer)",
-        "서지 보호기 (SPD)",
-        "차단기 (MCCB)",
-        "인버터 (VFD)",
-        "서보 드라이브",
-        "노이즈 필터 (EMI)",
-        "전자접촉기 (MC)",
-        "열동계전기 (THR)",
-        "SSR / 접촉기",
-        "안전 릴레이",
-        "안전 이중화 접촉기",
-        "비상정지 스위치",
-        "SMPS (DC24V)",
-        "서킷 프로텍터 (CP)",
-    ]
+    category_order = [_bom_cat(key) if key in _BOM_CATEGORIES else key for key in _BOM_CATEGORY_ORDER]
 
     def sort_key(item: dict) -> tuple[int, str]:
         cat = item["category"]
         idx = category_order.index(cat) if cat in category_order else 99
-        return (idx, cat)
+        # Tie-break on the Korean label so BOM line order is identical in every language.
+        return (idx, _BOM_CATEGORY_KO.get(cat, cat))
 
     bom_items: list[BomItem] = []
     bom_total = 0

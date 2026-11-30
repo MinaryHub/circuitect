@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -11,6 +12,9 @@ from typing import Any
 
 from backend.models import UpdateCheckResponse, UpdateConfig
 from backend.version import get_app_version, get_runtime_info, is_newer_version
+
+
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
 
 
 def build_github_links(repo: str, version: str | None = None) -> dict[str, str]:
@@ -54,6 +58,19 @@ def check_github_updates(cfg: UpdateConfig) -> UpdateCheckResponse:
     clean_repo = cfg.github_repo.strip().strip("/") or "knoxxr/panelcraft-ai"
     checked_at = datetime.now().isoformat(timespec="seconds")
     links = build_github_links(clean_repo, current)
+
+    if not _REPO_SLUG_RE.match(clean_repo) or ".." in clean_repo:
+        # The slug is interpolated into the API URL path; reject "../" etc. so this
+        # unauthenticated endpoint cannot be pointed at arbitrary api.github.com paths.
+        return UpdateCheckResponse(
+            status="check_failed",
+            current_version=current,
+            latest_version=current,
+            update_available=False,
+            release_url=links["releases_url"],
+            checked_at=checked_at,
+            message=f"Invalid GitHub repository '{clean_repo}' (expected 'owner/name').",
+        )
 
     api_url = (
         f"https://api.github.com/repos/{clean_repo}/releases"
