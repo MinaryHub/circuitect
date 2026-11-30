@@ -1,25 +1,6 @@
-/** REST API client for PanelCraft AI backend (with JWT Auth & RBAC support) */
+/** REST API client for the PanelCraft AI backend */
 
 import { getLang } from "./i18n.js";
-
-const TOKEN_KEY = "panelcraft_jwt";
-
-export function getAuthToken() {
-  try {
-    return localStorage.getItem(TOKEN_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-export function setAuthToken(token) {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // ignore
-  }
-}
 
 export class ApiError extends Error {
   constructor(message, status = 0) {
@@ -31,10 +12,8 @@ export class ApiError extends Error {
 
 async function request(url, options = {}) {
   const isFormData = options.body instanceof FormData;
-  const token = getAuthToken();
   const headers = {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     "X-Lang": getLang(),
     ...(options.headers || {}),
   };
@@ -68,15 +47,6 @@ async function request(url, options = {}) {
 }
 
 export const api = {
-  // Authentication & RBAC
-  login: (email, password) =>
-    request("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
-  register: (payload) =>
-    request("/api/auth/register", { method: "POST", body: JSON.stringify(payload) }),
-  authMe: () => request("/api/auth/me"),
-  listUsers: (tenantId = null) =>
-    request(tenantId ? `/api/auth/users?tenant_id=${encodeURIComponent(tenantId)}` : "/api/auth/users"),
-
   // Interactive 2D Mounting Plate Layout Drag & Reset
   saveLayoutPositions: (projectId, positions) =>
     request(`/api/projects/${encodeURIComponent(projectId)}/layout/positions`, {

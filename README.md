@@ -5,8 +5,8 @@
 <h1 align="center">PanelCraft AI</h1>
 
 <p align="center">
-  <strong>B2B Cloud SaaS Control Panel SSOT Design Automation Platform (v0.9.0)</strong><br />
-  MCP Server (Stdio &amp; HTTP) · IEC 60909 Short-Circuit &amp; Selectivity · IEC 60890 Thermal · EPLAN .ema Editor · Multi-Tenant RBAC · 2D Drag-and-Drop
+  <strong>Control Panel Electrical Design Automation — No Login, Local-First (v0.9.0)</strong><br />
+  MCP Server (Stdio &amp; HTTP) · IEC 60909 Short-Circuit &amp; Selectivity · IEC 60890 Thermal · EPLAN .ema Editor · Multi-Organization Workspaces · 2D Drag-and-Drop
 </p>
 
 ---
@@ -15,10 +15,10 @@
 
 - **English / Korean UI (`v0.9.0`)**: English by default; switch with the `EN | 한` toggle or `Alt+L`. Server-generated text (rule checks, BOM categories, I/O comments, FAT/SAT checklists, CSV templates) follows the same language (`?lang=` / `X-Lang` / `Accept-Language`). Keyboard-first workflow: `Alt+1–7` steps, Enter/Tab through the load table, Undo after deletes, drag-and-drop imports.
 
-- **Model Context Protocol (MCP) Server — Stdio & Streamable HTTP (`v0.8.0`)**: Connect Claude Desktop, Cursor, Windsurf, VS Code, or Antigravity directly to PanelCraft AI via `python3 -m backend.mcp_server` (Stdio) or `POST /mcp` (Streamable HTTP) with **12 engineering tools**, **7 `panelcraft://` resources**, **3 engineering prompts**, RBAC token enforcement, and an in-app **MCP Tool Playground**.
+- **Model Context Protocol (MCP) Server — Stdio & Streamable HTTP (`v0.8.0`)**: Connect Claude Desktop, Cursor, Windsurf, VS Code, or Antigravity directly to PanelCraft AI via `python3 -m backend.mcp_server` (Stdio) or `POST /mcp` (Streamable HTTP) with **12 engineering tools**, **7 `panelcraft://` resources**, **3 engineering prompts**, and an in-app **MCP Tool Playground**.
 - **IEC 60909 Short-Circuit, Breaker Selectivity & IEC 60890 Precision Thermal (`v0.7.0`)**: Prospective 3-phase fault current ($I''_{k3}$), peak $i_p$, main/branch $I_{cu}$ breaking check (`ERC-005`), upstream/downstream selectivity matrix (`TOTAL`/`PARTIAL`/`NON-SEL`, `ERC-006`), and IEC 60890 effective enclosure dissipation ($A_e$, $P_{\text{nat}}$, uncooled vs cooled temperature, automatic Rittal TopTherm Fan / Blue e+ Panel AC BOM sizing).
 - **Company EPLAN Electric P8 `.ema` Macro Library Editor & XML Exporter (`v0.7.0`)**: Manage tenant-scoped `.ema` macro paths, Variants (`A–P`), and Placeholder Object variables; auto-applied across EPLAN AML, schematics, standalone `.ema` XML export (`<EplanPxfRoot>` / `<O117>` / `<ValueSet>`), and Full Engineering ZIP (`EPLAN/macros/*.ema`).
-- **Multi-Tenant B2B Cloud SaaS, JWT Auth & 4-Role RBAC (`v0.6.0`)**: Organization workspaces (`Org`), PBKDF2-SHA256 + HS256 JWT authentication, 4-role RBAC (`admin`, `reviewer`, `designer`, `viewer`) enforced on mutations and `Released` revision approvals, audit trail, and unified **SQLite / PostgreSQL (`DATABASE_URL`)** database adapter with Docker Compose.
+- **Multi-Organization Workspaces, No Login (`v0.9.0`)**: Separate organization workspaces (`Org`) with their own projects, component catalog and EPLAN macros; no accounts or sign-in — open the app and start designing. Edits are recorded in an audit trail under `PANELCRAFT_USER_NAME` (default "Local Engineer"). Unified **SQLite / PostgreSQL (`DATABASE_URL`)** database adapter with Docker Compose.
 - **Interactive 2D Mounting Plate Drag-and-Drop, Collision & Wire BOM (`v0.6.0`)**: 10mm grid-snapped SVG Drag-and-Drop placement with persisted coordinates, real-time collision (`LAY-001`), plate boundary (`LAY-002`), and drive thermal clearance (`LAY-003`) alerts synced to Rule Checks, Thermal Heatmap overlay, 1:1 mm DXF, and **Manhattan duct-routed Panel Internal Wire length estimation** automatically injected into the Unified BOM (`M`).
 - **Deterministic Electrical Sizing, 7 Electrical Vendors, 6 PLC Vendors & Multi-Sheet Schematics**: UL 508A / IEC 60204-1 / KS C IEC 60364, step-down transformer sizing, PLCopen TC6 XML, auto-paginated schematics & multi-sheet DXF, Excel/CSV & PDF RFP LLM Gateway, and GitHub Auto-Update + Issues/Discussions.
 
@@ -40,7 +40,7 @@ PanelCraft AI exposes its full electrical control-panel SSOT engine via **MCP (`
 }
 ```
 
-Or connect remotely via **Streamable HTTP** (`POST http://<host>:8000/mcp` with optional `Authorization: Bearer <JWT>`).
+Or connect remotely via **Streamable HTTP** (`POST http://<host>:8000/mcp`). The server has no authentication — expose it only on a trusted network or behind your own reverse-proxy auth.
 
 ---
 

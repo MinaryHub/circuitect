@@ -191,7 +191,7 @@ export async function renderRevisionsView(container, design, onReloadDesign, sho
     })
   );
 
-  // Status promotion (reverts the select if the server rejects it, e.g. RBAC 403)
+  // Status promotion (reverts the select if the server rejects the change)
   container.querySelectorAll("[data-rev-status]").forEach((sel) => {
     sel.addEventListener("change", async () => {
       sel.disabled = true;

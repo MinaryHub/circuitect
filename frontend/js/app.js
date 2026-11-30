@@ -1,6 +1,6 @@
 /** PanelCraft AI — Main Workspace Controller (EN default / KO toggle, Auto-Updater, GitHub Community, PWA) */
 
-import { api, setAuthToken } from "./api.js";
+import { api } from "./api.js";
 import { applyStaticTranslations, getLang, setLang, t } from "./i18n.js";
 import { captureViewState, esc, restoreViewState, withBusy } from "./util.js";
 import { renderBomView } from "./components/bomView.js";
@@ -128,7 +128,6 @@ function syncLangButtons() {
   }
   applyStaticTranslations();
   updateLlmBadge(state.llmConfig);
-  refreshAuthBadge();
   elSyncText.textContent = syncDepth > 0 ? t("syncing") : t("syncDone");
 }
 
@@ -889,137 +888,6 @@ $("btnSaveTenant").addEventListener("click", (e) =>
 );
 
 // ---------------------------------------------------------------------------
-// SaaS Authentication & RBAC Modal
-// ---------------------------------------------------------------------------
-
-const authModal = $("authModal");
-const elAuthBadge = $("authBadgeLabel");
-const elAuthAvatar = $("authAvatar");
-const elAuthStatus = $("authStatusBox");
-const elAuthRegExtra = $("authRegisterExtra");
-const btnToggleReg = $("btnToggleReg");
-const btnAuthSubmit = $("btnAuthSubmit");
-const btnLogout = $("btnLogout");
-let isRegisterMode = false;
-let authUser = null;
-let authDb = "SQLite";
-
-function refreshAuthBadge() {
-  if (authUser) {
-    elAuthBadge.textContent = `${authUser.full_name} · ${authUser.role}`;
-    elAuthAvatar.textContent = (authUser.full_name || "?").trim().charAt(0).toUpperCase();
-    elAuthAvatar.classList.add("on");
-  } else {
-    elAuthBadge.textContent = t("authDemo");
-    elAuthAvatar.textContent = "?";
-    elAuthAvatar.classList.remove("on");
-  }
-  btnAuthSubmit.textContent = isRegisterMode ? t("btnCreateAccount") : t("btnSignIn");
-  btnToggleReg.textContent = isRegisterMode ? t("btnBackToSignIn") : t("btnRegister");
-}
-
-function renderAuthStatus() {
-  if (authUser) {
-    elAuthStatus.innerHTML = `
-      <div><strong>${esc(t("authSignedIn"))}:</strong> ${esc(authUser.full_name)} (<span class="mono">${esc(authUser.email)}</span>) · <span class="tag-pill">${esc(authUser.role.toUpperCase())}</span></div>
-      <div style="margin-top:4px;font-size:11.5px;color:var(--ink-secondary)"><strong>${esc(t("authPermissions"))}:</strong> <span class="mono">${esc(authUser.permissions.join(", "))}</span></div>
-      <div style="margin-top:4px;font-size:11.5px;color:var(--ink-muted)"><strong>${esc(t("authDbEngine"))}:</strong> ${esc(authDb)}</div>`;
-  } else {
-    elAuthStatus.innerHTML = `
-      <div>${esc(t("authDemoMode"))}</div>
-      <div style="margin-top:4px;font-size:11.5px;color:var(--ink-muted)"><strong>${esc(t("authDbEngine"))}:</strong> ${esc(authDb)}</div>`;
-  }
-}
-
-async function refreshAuthStatus() {
-  try {
-    const me = await api.authMe();
-    authDb = `${me.db?.backend || "SQLite"}`;
-    authUser = me.authenticated && me.user ? me.user : null;
-    if (!authUser) setAuthToken("");
-  } catch {
-    setAuthToken("");
-    authUser = null;
-  }
-  btnLogout.hidden = !authUser;
-  refreshAuthBadge();
-  renderAuthStatus();
-}
-
-$("btnOpenAuth").addEventListener("click", async () => {
-  isRegisterMode = false;
-  elAuthRegExtra.hidden = true;
-  await refreshAuthStatus();
-  openModal(authModal, "#authEmail");
-});
-
-btnToggleReg.addEventListener("click", () => {
-  isRegisterMode = !isRegisterMode;
-  elAuthRegExtra.hidden = !isRegisterMode;
-  $("authPassword").setAttribute("autocomplete", isRegisterMode ? "new-password" : "current-password");
-  refreshAuthBadge();
-});
-
-async function afterLogin(res, msgKey) {
-  setAuthToken(res.access_token);
-  await refreshAuthStatus();
-  closeModal(authModal);
-  showToast(t(msgKey, { name: res.user.full_name, role: res.user.role }), "success");
-  // Permissions may change what the user sees (e.g. tenant scope).
-  await refreshTenantList(state.activeTenantId);
-}
-
-authModal.querySelectorAll("[data-demo-login]").forEach((btn) => {
-  btn.addEventListener("click", () =>
-    withBusy(btn, async () => {
-      const [email, password] = btn.dataset.demoLogin.split("|");
-      try {
-        await afterLogin(await api.login(email, password), "toastSignedInAs");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    })
-  );
-});
-
-async function submitAuth() {
-  const email = $("authEmail").value.trim();
-  const password = $("authPassword").value;
-  if (!email || !password) {
-    showToast(t("toastEnterCreds"), "error");
-    return;
-  }
-  await withBusy(btnAuthSubmit, async () => {
-    try {
-      const res = isRegisterMode
-        ? await api.register({
-            email,
-            password,
-            full_name: $("authFullName").value.trim() || email.split("@")[0],
-            role: $("authRole").value,
-            tenant_id: state.activeTenantId || "TENANT-KBAT",
-          })
-        : await api.login(email, password);
-      $("authPassword").value = "";
-      await afterLogin(res, "toastWelcome");
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  });
-}
-btnAuthSubmit.addEventListener("click", submitAuth);
-$("authForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  submitAuth();
-});
-
-btnLogout.addEventListener("click", async () => {
-  setAuthToken("");
-  await refreshAuthStatus();
-  showToast(t("toastSignedOut"));
-});
-
-// ---------------------------------------------------------------------------
 // Model Context Protocol (MCP) Server & Live Tool Playground
 // ---------------------------------------------------------------------------
 
@@ -1174,7 +1042,6 @@ if ("serviceWorker" in navigator) {
     else b.removeAttribute("aria-current");
   });
   syncLangButtons();
-  await refreshAuthStatus();
   try {
     const [llmCfg, verInfo] = await Promise.all([api.getLlmConfig(), api.getVersionInfo()]);
     state.llmConfig = llmCfg;

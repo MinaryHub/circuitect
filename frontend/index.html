@@ -134,10 +134,6 @@
           </div>
         </div>
 
-        <button id="btnOpenAuth" class="btn btn-secondary btn-sm btn-account" type="button" data-i18n-title="accountTitle" title="Account & role">
-          <span class="avatar-dot" id="authAvatar" aria-hidden="true">?</span>
-          <span id="authBadgeLabel">Demo</span>
-        </button>
       </div>
     </header>
 
@@ -402,63 +398,6 @@
       <div class="modal-footer">
         <button class="btn btn-secondary" type="button" data-close-modal data-i18n="btnCancel">Cancel</button>
         <button id="btnSaveTenant" class="btn btn-primary" type="button" data-i18n="btnCreateOrg">Create Organization</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- SaaS Authentication, RBAC Roles & DB Engine Modal -->
-  <div class="modal-backdrop" id="authModal" hidden role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
-    <div class="modal-panel" style="max-width:600px">
-      <div class="modal-header">
-        <div>
-          <h2 id="authModalTitle" data-i18n="authTitle">Account, Roles &amp; Permissions</h2>
-          <p class="modal-sub" data-i18n="authSub">Sign in to enforce role-based access control: only Reviewer/Admin can Release revisions; Viewer is read-only.</p>
-        </div>
-        <button class="btn-icon" type="button" data-close-modal aria-label="Close">✕</button>
-      </div>
-      <form class="modal-body" id="authForm" autocomplete="on">
-        <div id="authStatusBox" class="copilot-preview"></div>
-
-        <div class="preset-chips">
-          <span class="chip-label" data-i18n="demoRoleLabel">1-Click Demo Role:</span>
-          <button type="button" class="chip-btn" data-demo-login="admin@panelcraft.ai|admin1234" data-i18n="roleAdmin">Admin</button>
-          <button type="button" class="chip-btn" data-demo-login="reviewer@panelcraft.ai|review1234" data-i18n="roleReviewer">Lead Reviewer</button>
-          <button type="button" class="chip-btn" data-demo-login="designer@panelcraft.ai|design1234" data-i18n="roleDesigner">Controls Designer</button>
-          <button type="button" class="chip-btn" data-demo-login="viewer@panelcraft.ai|view1234" data-i18n="roleViewer">Read-Only Viewer</button>
-        </div>
-
-        <div class="grid-2">
-          <div class="field-group">
-            <label class="field-label" for="authEmail" data-i18n="lblEmail">Email</label>
-            <input id="authEmail" class="input" type="email" autocomplete="username" placeholder="designer@panelcraft.ai" />
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="authPassword" data-i18n="lblPassword">Password</label>
-            <input id="authPassword" class="input" type="password" autocomplete="current-password" placeholder="••••••••" />
-          </div>
-        </div>
-
-        <div id="authRegisterExtra" class="grid-2" hidden>
-          <div class="field-group">
-            <label class="field-label" for="authFullName" data-i18n="lblFullName">Full Name</label>
-            <input id="authFullName" class="input" placeholder="Alex Kim" />
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="authRole" data-i18n="lblRole">Role (RBAC)</label>
-            <select id="authRole" class="input">
-              <option value="designer" data-i18n="optRoleDesigner">Designer (Edit + Draft/Review)</option>
-              <option value="reviewer" data-i18n="optRoleReviewer">Reviewer (Approve/Release + Rollback)</option>
-              <option value="admin" data-i18n="optRoleAdmin">Admin (Full Org &amp; Settings)</option>
-              <option value="viewer" data-i18n="optRoleViewer">Viewer (Read-Only)</option>
-            </select>
-          </div>
-        </div>
-        <button type="submit" hidden></button>
-      </form>
-      <div class="modal-footer">
-        <button id="btnToggleReg" class="btn btn-secondary btn-sm" type="button" data-i18n="btnRegister" style="margin-right:auto">Register New Account</button>
-        <button id="btnLogout" class="btn btn-danger-ghost" type="button" data-i18n="btnSignOut" hidden>Sign Out</button>
-        <button id="btnAuthSubmit" class="btn btn-primary" type="button" data-i18n="btnSignIn">Sign In</button>
       </div>
     </div>
   </div>

@@ -158,10 +158,6 @@ async function captureReadme(browser) {
   await shot("06_mounting_plate_thermal_heatmap_en.png");
 
   await prepareView(page, "loads");
-  await page.click("#btnOpenAuth");
-  await wait(500);
-  await shot("08_auth_rbac_modal_en.png");
-  await page.keyboard.press("Escape");
   await page.click("#btnToolsMenu");
   await page.click("#lnkOpenMcp");
   await page.waitForSelector("#mcpModal:not([hidden])");

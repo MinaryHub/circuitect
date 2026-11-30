@@ -1129,13 +1129,6 @@ body.is-syncing .progress-line { opacity: 1; animation: progress-slide 1s linear
 }
 .selector-add:hover { background: var(--accent-blue-soft); color: var(--accent-blue); }
 .caret { font-size: 10px; opacity: 0.7; }
-.btn-account { gap: 7px; padding-left: 6px; }
-.avatar-dot {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 20px; border-radius: 50%;
-  background: var(--bg-hover); color: var(--ink-secondary); font-size: 11px; font-weight: 700;
-}
-.avatar-dot.on { background: var(--accent-blue); color: #fff; }
 
 .dropdown-menu { width: 280px; max-height: calc(100vh - 90px); overflow-y: auto; }
 .dropdown-menu a.menu-strong { font-weight: 700; color: var(--accent-blue); }
@@ -1274,8 +1267,6 @@ details.panel-collapsible:not([open]) > summary { border-bottom: none; }
   .ws-selectors .select-compact { max-width: none; width: 100%; }
   .topbar-right .selector-group { flex: 1 1 140px; min-width: 0; }
   .topbar-right .select-compact { width: 100%; }
-  .btn-account #authBadgeLabel { display: none; }
-  .btn-account { padding-right: 6px; }
   .label-long { display: none; }
   .label-short { display: inline; }
   .topbar-right .btn-sm { padding: 6px 9px; }
