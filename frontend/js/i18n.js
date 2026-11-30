@@ -5,7 +5,7 @@ const STORAGE_KEY = "panelcraft_lang";
 export const DICT = {
   en: {
     pageTitle: "PanelCraft AI — Control Panel Design Automation",
-    brandSub: "Multi-Tenant Cloud Control Panel SSOT",
+    brandSub: "Control Panel Electrical Design",
     org: "Org",
     project: "Project",
     vendor: "Vendor",
@@ -306,7 +306,7 @@ export const DICT = {
 
   ko: {
     pageTitle: "PanelCraft AI — 전장·제어반 자동화 제어설계 플랫폼",
-    brandSub: "멀티테넌트 클라우드 제어설계 SSOT",
+    brandSub: "제어반 전기설계 자동화",
     org: "제조사",
     project: "프로젝트",
     vendor: "전장 벤더",

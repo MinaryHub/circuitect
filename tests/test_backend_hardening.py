@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gc
-import os
 import sqlite3
 import tempfile
 import unittest
@@ -22,13 +21,11 @@ from backend.importers import parse_catalog_file, parse_loads_file
 from backend.main import (
     CreateRevisionRequest,
     _content_disposition,
-    api_auth_register,
     api_create_revision,
     api_export,
     api_list_audit,
 )
 from backend.models import (
-    AuthRegisterRequest,
     LayoutPositionsUpdateRequest,
     LlmConfig,
     LoadUnit,
@@ -161,7 +158,7 @@ class TestApiHardening(unittest.TestCase):
 
     def test_invalid_revision_status_is_400(self) -> None:
         with self.assertRaises(HTTPException) as ctx:
-            api_create_revision("PRJ-BAT01", CreateRevisionRequest(version_tag="v9", status="Bogus"), user=None)
+            api_create_revision("PRJ-BAT01", CreateRevisionRequest(version_tag="v9", status="Bogus"))
         self.assertEqual(ctx.exception.status_code, 400)
 
     def test_audit_limit_clamped(self) -> None:
@@ -170,17 +167,6 @@ class TestApiHardening(unittest.TestCase):
             self.assertEqual(la.call_args.kwargs["limit"], 500)
             api_list_audit(limit=-1)
             self.assertEqual(la.call_args.kwargs["limit"], 1)
-
-    def test_privileged_self_registration_requires_admin_when_auth_enforced(self) -> None:
-        body = AuthRegisterRequest(email="evil@x.com", password="secret12", full_name="E", role="admin")
-        with mock.patch.dict(os.environ, {"PANELCRAFT_AUTH_REQUIRED": "true"}), mock.patch("backend.main.create_user") as cu:
-            with self.assertRaises(HTTPException) as ctx:
-                api_auth_register(body, user=None)
-            self.assertEqual(ctx.exception.status_code, 401)
-            with self.assertRaises(HTTPException) as ctx2:
-                api_auth_register(body, user={"name": "D", "role": "designer"})
-            self.assertEqual(ctx2.exception.status_code, 403)
-            cu.assert_not_called()
 
     def test_update_check_rejects_bad_repo_slug(self) -> None:
         with mock.patch("backend.updater.urllib.request.urlopen") as urlopen:

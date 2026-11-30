@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from pydantic import ValidationError
 
-from backend.auth import hash_password
+from backend.actor import local_actor
 from backend.db import DEFAULT_SQLITE_PATH, DatabaseSession
 from backend.models import (
     CustomCatalogItem,
@@ -136,19 +136,6 @@ def init_db(db_path: Path = DB_PATH) -> None:
             )
             """
         )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id TEXT PRIMARY KEY,
-                email TEXT UNIQUE NOT NULL,
-                password_hash TEXT NOT NULL,
-                full_name TEXT NOT NULL,
-                role TEXT NOT NULL,
-                tenant_id TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
 
         # Graceful schema migration for existing v0.1-v0.3 SQLite databases
         if conn.dialect == "sqlite":
@@ -161,23 +148,12 @@ def init_db(db_path: Path = DB_PATH) -> None:
 
     with _connect(db_path) as conn:
         tenant_count = conn.execute("SELECT COUNT(*) AS cnt FROM tenants").fetchone()["cnt"]
-        user_count = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
         existing_ids = {r["id"] for r in conn.execute("SELECT id FROM projects").fetchall()}
 
     # Seed default manufacturer tenants if empty
     if tenant_count == 0:
         for tenant in _default_seed_tenants():
             save_tenant(tenant, db_path=db_path)
-
-    # Seed default RBAC demo accounts if empty
-    if user_count == 0:
-        for email, pw, name, role, tid in [
-            ("admin@panelcraft.ai", "admin1234", "Alex Kim (Admin)", "admin", "TENANT-KBAT"),
-            ("reviewer@panelcraft.ai", "review1234", "Sarah Park (Lead Reviewer)", "reviewer", "TENANT-KBAT"),
-            ("designer@panelcraft.ai", "design1234", "J. Lee (Control Designer)", "designer", "TENANT-KBAT"),
-            ("viewer@panelcraft.ai", "view1234", "M. Choi (Client Viewer)", "viewer", "TENANT-KBAT"),
-        ]:
-            create_user(email, hash_password(pw), name, role, tid, db_path=db_path)
 
     # Seed realistic industrial projects if empty (or seed global Apex project if missing)
     if not existing_ids:
@@ -686,9 +662,10 @@ def record_audit_log(
     project_id: str,
     action: str,
     detail: str,
-    actor: str = "Controls Engineer",
+    actor: Optional[str] = None,
     db_path: Path = DB_PATH,
 ) -> None:
+    actor = actor or local_actor()
     try:
         with _connect(db_path) as conn:
             conn.execute(
@@ -722,59 +699,6 @@ def list_audit_logs(tenant_id: Optional[str] = None, limit: int = 30, db_path: P
                 rows = conn.execute(
                     "SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?",
                     (limit,),
-                ).fetchall()
-        except sqlite3.OperationalError:
-            rows = []
-    return [dict(r) for r in rows]
-
-
-# --- SaaS Users & RBAC Accounts ---
-
-def get_user_by_email(email: str, db_path: Path = DB_PATH) -> Optional[dict[str, Any]]:
-    with _connect(db_path) as conn:
-        try:
-            row = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),)).fetchone()
-        except sqlite3.OperationalError:
-            row = None
-    return dict(row) if row else None
-
-
-def create_user(
-    email: str,
-    password_hash: str,
-    full_name: str,
-    role: str,
-    tenant_id: str,
-    db_path: Path = DB_PATH,
-) -> dict[str, Any]:
-    uid = f"USR-{uuid.uuid4().hex[:8].upper()}"
-    created_at = datetime.now().isoformat(timespec="seconds")
-    with _connect(db_path) as conn:
-        conn.execute(
-            "INSERT INTO users (id, email, password_hash, full_name, role, tenant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (uid, email.strip().lower(), password_hash, full_name.strip(), role, tenant_id, created_at),
-        )
-    return {
-        "id": uid,
-        "email": email.strip().lower(),
-        "full_name": full_name.strip(),
-        "role": role,
-        "tenant_id": tenant_id,
-        "created_at": created_at,
-    }
-
-
-def list_users(tenant_id: Optional[str] = None, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
-    with _connect(db_path) as conn:
-        try:
-            if tenant_id:
-                rows = conn.execute(
-                    "SELECT id, email, full_name, role, tenant_id, created_at FROM users WHERE tenant_id = ? ORDER BY created_at ASC",
-                    (tenant_id,),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT id, email, full_name, role, tenant_id, created_at FROM users ORDER BY created_at ASC"
                 ).fetchall()
         except sqlite3.OperationalError:
             rows = []

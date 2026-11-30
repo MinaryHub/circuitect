@@ -485,38 +485,6 @@ class AuditLogEntry(BaseModel):
     created_at: str
 
 
-UserRole = Literal["admin", "reviewer", "designer", "viewer"]
-
-
-class UserPublic(BaseModel):
-    id: str
-    email: str
-    full_name: str
-    role: UserRole
-    tenant_id: str
-    permissions: list[str] = Field(default_factory=list)
-    created_at: str
-
-
-class AuthRegisterRequest(BaseModel):
-    email: str
-    password: str = Field(..., min_length=6)
-    full_name: str
-    role: UserRole = "designer"
-    tenant_id: str = "TENANT-KBAT"
-
-
-class AuthLoginRequest(BaseModel):
-    email: str
-    password: str
-
-
-class AuthTokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    user: UserPublic
-
-
 class LayoutPositionsUpdateRequest(BaseModel):
     model_config = _FINITE_ONLY
 

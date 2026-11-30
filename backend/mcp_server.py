@@ -21,7 +21,7 @@ import threading
 import uuid
 from typing import Any, Optional
 
-from backend.auth import enforce_permission
+from backend.actor import local_actor
 from backend.engine.copilot import generate_interlock_code, parse_nl_spec
 from backend.engine.macros import STANDARD_MACROS, generate_eplan_ema_xml, instantiate_macro_units
 from backend.exporters import (
@@ -417,11 +417,7 @@ def _summarize_design(design) -> dict[str, Any]:
     }
 
 
-def execute_mcp_tool(
-    name: str,
-    arguments: dict[str, Any],
-    user: Optional[dict[str, Any]] = None,
-) -> dict[str, Any]:
+def execute_mcp_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Execute a registered PanelCraft AI MCP tool and return structured JSON result."""
     _ensure_db()
     args = arguments or {}
@@ -455,7 +451,7 @@ def execute_mcp_tool(
         return _summarize_design(_compute_design(prj))
 
     if name == "create_project_from_rfp":
-        actor = enforce_permission(user, "edit_project")
+        actor = local_actor()
         spec_text = str(args.get("spec_text", "")).strip()
         if not spec_text:
             raise ValueError("spec_text is required.")
@@ -482,7 +478,7 @@ def execute_mcp_tool(
         }
 
     if name == "add_load_unit":
-        actor = enforce_permission(user, "edit_project")
+        actor = local_actor()
         prj = get_project(str(args.get("project_id", "")))
         if not prj:
             raise ValueError(f"Project not found: {args.get('project_id')}")
@@ -506,7 +502,7 @@ def execute_mcp_tool(
         return {"added_unit": unit.model_dump(), "design_summary": _summarize_design(_compute_design(prj))}
 
     if name == "apply_circuit_macro":
-        actor = enforce_permission(user, "edit_project")
+        actor = local_actor()
         prj = get_project(str(args.get("project_id", "")))
         if not prj:
             raise ValueError(f"Project not found: {args.get('project_id')}")
@@ -524,7 +520,7 @@ def execute_mcp_tool(
         }
 
     if name == "switch_panel_vendor_or_standard":
-        actor = enforce_permission(user, "edit_project")
+        actor = local_actor()
         prj = get_project(str(args.get("project_id", "")))
         if not prj:
             raise ValueError(f"Project not found: {args.get('project_id')}")
@@ -587,7 +583,7 @@ def execute_mcp_tool(
         return res.model_dump()
 
     if name == "move_mounting_plate_component":
-        actor = enforce_permission(user, "edit_project")
+        actor = local_actor()
         prj = get_project(str(args.get("project_id", "")))
         if not prj:
             raise ValueError(f"Project not found: {args.get('project_id')}")
@@ -756,10 +752,7 @@ def _rpc_err(req_id: Any, code: int, message: str, data: Any = None) -> dict[str
     return {"jsonrpc": "2.0", "id": req_id, "error": err}
 
 
-def handle_mcp_jsonrpc(
-    payload: dict[str, Any],
-    user: Optional[dict[str, Any]] = None,
-) -> Optional[dict[str, Any]]:
+def handle_mcp_jsonrpc(payload: dict[str, Any]) -> Optional[dict[str, Any]]:
     """Process a single MCP JSON-RPC 2.0 request or notification."""
     if not isinstance(payload, dict) or payload.get("jsonrpc") != "2.0":
         return _rpc_err(None, -32600, "Invalid Request: expected JSON-RPC 2.0 object.")
@@ -808,7 +801,7 @@ def handle_mcp_jsonrpc(
             tool_name = str(params.get("name", ""))
             tool_args = params.get("arguments") or {}
             try:
-                out = execute_mcp_tool(tool_name, tool_args, user=user)
+                out = execute_mcp_tool(tool_name, tool_args)
                 return _rpc_ok(
                     req_id,
                     {
@@ -881,7 +874,6 @@ def get_mcp_server_metadata(base_url: str = "http://localhost:8000") -> dict[str
                 "mcpServers": {
                     "panelcraft-ai": {
                         "url": f"{base_url.rstrip('/')}/mcp",
-                        "headers": {"Authorization": "Bearer <OPTIONAL_JWT_TOKEN>"},
                     }
                 }
             },

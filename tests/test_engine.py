@@ -394,48 +394,8 @@ class TestPanelCraftEngine(unittest.TestCase):
             self.assertEqual(len(logs), 1)
             self.assertEqual(logs[0]["action"], "PACKAGE_EXPORTED")
 
-    def test_v06_auth_rbac_and_2d_drag_collision_wire_bom(self) -> None:
-        from fastapi import HTTPException
-        from backend.auth import create_access_token, decode_access_token, enforce_permission, hash_password, verify_password
-        from backend.db import DatabaseSession
-        from backend.storage import create_user, get_user_by_email, list_users
-
-        # 1. Password hashing & JWT round-trip
-        pw_hash = hash_password("s3cr3tPass!")
-        self.assertTrue(verify_password("s3cr3tPass!", pw_hash))
-        self.assertFalse(verify_password("wrong", pw_hash))
-
-        token = create_access_token("USR-1", "eng@oem.com", "Alex", "designer", "TENANT-KBAT")
-        claims = decode_access_token(token)
-        self.assertEqual(claims["role"], "designer")
-
-        # 2. RBAC enforcement matrix
-        self.assertIn("designer", enforce_permission(claims, "edit_project"))
-        with self.assertRaises(HTTPException) as ctx_rel:
-            enforce_permission(claims, "release_revision")
-        self.assertEqual(ctx_rel.exception.status_code, 403)
-
-        viewer_claims = {"name": "View", "role": "viewer"}
-        with self.assertRaises(HTTPException) as ctx_edit:
-            enforce_permission(viewer_claims, "edit_project")
-        self.assertEqual(ctx_edit.exception.status_code, 403)
-
-        reviewer_claims = {"name": "Rev", "role": "reviewer"}
-        self.assertIn("reviewer", enforce_permission(reviewer_claims, "release_revision"))
-
-        # 3. DB adapter + seeded demo users
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp) / "auth.db"
-            init_db(db)
-            self.assertGreaterEqual(len(list_users(db_path=db)), 4)
-            self.assertIsNotNone(get_user_by_email("admin@panelcraft.ai", db_path=db))
-            created = create_user("new@oem.com", hash_password("pass1234"), "New Eng", "reviewer", "TENANT-KBAT", db_path=db)
-            self.assertEqual(created["role"], "reviewer")
-            with DatabaseSession(db) as sess:
-                rows = sess.fetchall("SELECT email FROM users WHERE role = ?", ("reviewer",))
-                self.assertGreaterEqual(len(rows), 2)
-
-        # 4. 2D Drag Override -> Collision Detection (LAY-001) & Duct-Routed Wire BOM
+    def test_v06_2d_drag_collision_wire_bom(self) -> None:
+        # 2D Drag Override -> Collision Detection (LAY-001) & Duct-Routed Wire BOM
         prj = self._sample_project()
         base_design = compute_full_design(prj, custom_catalog=[])
         self.assertGreater(base_design.panel_layout.total_panel_wire_m, 10.0)
@@ -587,25 +547,7 @@ class TestPanelCraftEngine(unittest.TestCase):
         self.assertFalse(exp_res["result"]["isError"])
         self.assertIn("<EplanPxfRoot", exp_res["result"]["structuredContent"]["content"])
 
-        # 3. RBAC enforcement on mutating MCP tool (viewer must be denied)
-        viewer_user = {"name": "Client Viewer", "role": "viewer"}
-        denied_res = handle_mcp_jsonrpc(
-            {
-                "jsonrpc": "2.0",
-                "id": 5,
-                "method": "tools/call",
-                "params": {
-                    "name": "add_load_unit",
-                    "arguments": {"project_id": "PRJ-BAT01", "tag": "X1", "name": "Blocked", "load_type": "motor_dol"},
-                },
-            },
-            user=viewer_user,
-        )
-        assert denied_res is not None
-        self.assertTrue(denied_res["result"]["isError"])
-        self.assertIn("403", denied_res["result"]["content"][0]["text"])
-
-        # 4. Resources & Prompts
+        # 3. Resources & Prompts
         res_read = handle_mcp_jsonrpc(
             {"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "panelcraft://projects/PRJ-BAT01/eplan.aml"}}
         )
@@ -618,7 +560,7 @@ class TestPanelCraftEngine(unittest.TestCase):
         assert prompt_res is not None
         self.assertIn("PRJ-BAT01", prompt_res["result"]["messages"][0]["content"]["text"])
 
-        # 5. Live Stdio Transport Round-Trip (`python3 -m backend.mcp_server`)
+        # 4. Live Stdio Transport Round-Trip (`python3 -m backend.mcp_server`)
         stdio_input = "\n".join(
             [
                 json.dumps({"jsonrpc": "2.0", "id": 10, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}),

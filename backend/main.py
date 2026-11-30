@@ -1,7 +1,7 @@
-"""FastAPI entry point for PanelCraft AI v0.6 Multi-Tenant SaaS Platform.
+"""FastAPI entry point for PanelCraft AI v0.6 — single-user local workspace (no user accounts).
 
 Features:
-- Multi-Tenant Organizations + PBKDF2/JWT Authentication & 4-Role RBAC (admin/reviewer/designer/viewer)
+- Multi-organization workspaces (tenants) with an audit log attributed to the local operator
 - Unified SQLite (embedded) & PostgreSQL (Cloud SaaS) database adapter
 - Interactive 2D Mounting Plate Drag-and-Drop persistence + live collision check + duct-routed wire BOM
 - Deterministic electrical sizing, 7 electrical vendors, 6 PLC vendors, EPLAN AML, PLCopen XML, Full ZIP
@@ -16,21 +16,13 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend.auth import (
-    ROLE_PERMISSIONS,
-    create_access_token,
-    enforce_permission,
-    get_optional_user,
-    hash_password,
-    is_auth_required,
-    verify_password,
-)
+from backend.actor import local_actor
 from backend.db import get_db_info
 from backend.mcp_server import get_mcp_server_metadata, handle_mcp_jsonrpc
 from backend.engine.calculator import compute_electrical_and_bom
@@ -66,9 +58,6 @@ from backend.importers import (
 from backend.models import (
     AppVersionInfo,
     AuditLogEntry,
-    AuthLoginRequest,
-    AuthRegisterRequest,
-    AuthTokenResponse,
     BomItem,
     CircuitMacroTemplate,
     ComputedDesign,
@@ -91,12 +80,10 @@ from backend.models import (
     TenantOrg,
     UpdateCheckResponse,
     UpdateConfig,
-    UserPublic,
 )
 from backend.storage import (
     clear_custom_catalog,
     create_revision,
-    create_user,
     delete_custom_catalog_item,
     delete_custom_macro,
     delete_project,
@@ -106,7 +93,6 @@ from backend.storage import (
     get_revision,
     get_tenant,
     get_update_config,
-    get_user_by_email,
     init_db,
     list_audit_logs,
     list_custom_catalog,
@@ -114,7 +100,6 @@ from backend.storage import (
     list_projects,
     list_revisions,
     list_tenants,
-    list_users,
     record_audit_log,
     save_llm_config,
     save_project,
@@ -129,8 +114,6 @@ from backend.version import get_app_version, get_runtime_info, read_changelog_en
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
-PRIVILEGED_SELF_REGISTER_ROLES = ("admin", "reviewer")
-
 EXPORT_FORMATS = frozenset({
     "bom_csv", "io_csv", "terminals_csv", "plc_st", "dxf", "layout_dxf", "layout_svg", "eplan_aml",
     "eplan_ema", "plcopen_xml", "eplan_parts_csv", "wire_labels_csv", "dossier_html", "package_zip",
@@ -138,7 +121,8 @@ EXPORT_FORMATS = frozenset({
 })
 
 app = FastAPI(
-    title="PanelCraft AI — Multi-Tenant Industrial Control Panel SaaS API",
+    title="PanelCraft AI — Industrial Control Panel Design API",
+    description="Single-user local tool (no user accounts). Organizations/workspaces, projects, revisions and exports.",
     version=get_app_version(),
 )
 
@@ -210,19 +194,6 @@ def _content_disposition(filename: str, disposition: str = "attachment") -> str:
     if ascii_name != filename:
         value += f"; filename*=UTF-8''{urllib.parse.quote(filename, safe='')}"
     return value
-
-
-def _to_user_public(row: dict) -> UserPublic:
-    role = row["role"]
-    return UserPublic(
-        id=row["id"],
-        email=row["email"],
-        full_name=row["full_name"],
-        role=role,
-        tenant_id=row["tenant_id"],
-        permissions=sorted(ROLE_PERMISSIONS.get(role, set())),
-        created_at=row["created_at"],
-    )
 
 
 def compute_full_design(
@@ -297,54 +268,6 @@ def compute_full_design(
     )
 
 
-# --- Auth & RBAC Endpoints ---
-
-@app.post("/api/auth/login", response_model=AuthTokenResponse)
-def api_auth_login(body: AuthLoginRequest) -> AuthTokenResponse:
-    row = get_user_by_email(body.email)
-    if not row or not verify_password(body.password, row["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
-    token = create_access_token(row["id"], row["email"], row["full_name"], row["role"], row["tenant_id"])
-    return AuthTokenResponse(access_token=token, user=_to_user_public(row))
-
-
-@app.post("/api/auth/register", response_model=AuthTokenResponse)
-def api_auth_register(body: AuthRegisterRequest, user: Optional[dict] = Depends(get_optional_user)) -> AuthTokenResponse:
-    if body.role in PRIVILEGED_SELF_REGISTER_ROLES and is_auth_required():
-        # With enforced auth, open self-registration must not mint admin/reviewer accounts
-        # (that would bypass RBAC entirely); require an existing org manager.
-        enforce_permission(user, "manage_org")
-    if get_user_by_email(body.email):
-        raise HTTPException(status_code=409, detail="Email is already registered.")
-    row = create_user(
-        email=body.email,
-        password_hash=hash_password(body.password),
-        full_name=body.full_name,
-        role=body.role,
-        tenant_id=body.tenant_id,
-    )
-    token = create_access_token(row["id"], row["email"], row["full_name"], row["role"], row["tenant_id"])
-    return AuthTokenResponse(access_token=token, user=_to_user_public(row))
-
-
-@app.get("/api/auth/me")
-def api_auth_me(user: Optional[dict] = Depends(get_optional_user)) -> dict:
-    db_info = get_db_info()
-    if not user:
-        return {"authenticated": False, "user": None, "db": db_info}
-    row = get_user_by_email(user.get("email", ""))
-    return {
-        "authenticated": bool(row),
-        "user": _to_user_public(row).model_dump() if row else None,
-        "db": db_info,
-    }
-
-
-@app.get("/api/auth/users", response_model=list[UserPublic])
-def api_list_users(tenant_id: Optional[str] = None) -> list[UserPublic]:
-    return [_to_user_public(r) for r in list_users(tenant_id=tenant_id)]
-
-
 # --- App Version, Auto-Update & GitHub Community Endpoints ---
 
 @app.get("/api/health")
@@ -368,7 +291,7 @@ def api_mcp_info(request: Request) -> dict:
 
 
 @app.post("/mcp")
-async def api_mcp_rpc(request: Request, user: Optional[dict] = Depends(get_optional_user)) -> Response:
+async def api_mcp_rpc(request: Request) -> Response:
     try:
         payload = await request.json()
     except Exception as exc:
@@ -378,12 +301,12 @@ async def api_mcp_rpc(request: Request, user: Optional[dict] = Depends(get_optio
         )
 
     if isinstance(payload, list):
-        responses = [r for item in payload if (r := handle_mcp_jsonrpc(item, user=user)) is not None]
+        responses = [r for item in payload if (r := handle_mcp_jsonrpc(item)) is not None]
         if not responses:
             return Response(status_code=202)
         return JSONResponse(content=responses, headers={"MCP-Protocol-Version": "2025-03-26"})
 
-    resp = handle_mcp_jsonrpc(payload, user=user)
+    resp = handle_mcp_jsonrpc(payload)
     if resp is None:
         return Response(status_code=202)
     return JSONResponse(content=resp, headers={"MCP-Protocol-Version": "2025-03-26"})
@@ -416,8 +339,7 @@ def api_get_update_config() -> UpdateConfig:
 
 
 @app.post("/api/update/config", response_model=UpdateConfig)
-def api_save_update_config(cfg: UpdateConfig, user: Optional[dict] = Depends(get_optional_user)) -> UpdateConfig:
-    enforce_permission(user, "manage_settings")
+def api_save_update_config(cfg: UpdateConfig) -> UpdateConfig:
     return save_update_config(cfg)
 
 
@@ -435,8 +357,8 @@ def api_list_tenants() -> list[TenantOrg]:
 
 
 @app.post("/api/tenants", response_model=TenantOrg)
-def api_create_tenant(tenant: TenantOrg, user: Optional[dict] = Depends(get_optional_user)) -> TenantOrg:
-    actor = enforce_permission(user, "manage_org")
+def api_create_tenant(tenant: TenantOrg) -> TenantOrg:
+    actor = local_actor()
     saved = save_tenant(tenant)
     if not list_projects(tenant_id=saved.id):
         starter_id = f"PRJ-{saved.id[-4:].upper()}01"
@@ -482,9 +404,8 @@ def api_list_custom_macros(tenant_id: Optional[str] = None) -> list[CustomEplanM
 @app.post("/api/macros/custom", response_model=CustomEplanMacro)
 def api_upsert_custom_macro(
     body: CustomEplanMacroRequest,
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> CustomEplanMacro:
-    actor = enforce_permission(user, "manage_catalog")
+    actor = local_actor()
     mid = (body.id or "").strip() or f"EMA-{uuid.uuid4().hex[:6].upper()}"
     item = CustomEplanMacro(
         id=mid,
@@ -506,9 +427,7 @@ def api_upsert_custom_macro(
 @app.delete("/api/macros/custom/{macro_id}")
 def api_delete_custom_macro(
     macro_id: str,
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> dict[str, bool]:
-    enforce_permission(user, "manage_catalog")
     ok = delete_custom_macro(macro_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Custom EPLAN macro not found.")
@@ -516,8 +435,8 @@ def api_delete_custom_macro(
 
 
 @app.post("/api/projects/{project_id}/macros/{macro_id}", response_model=ComputedDesign)
-def api_apply_macro(project_id: str, macro_id: str, user: Optional[dict] = Depends(get_optional_user)) -> ComputedDesign:
-    actor = enforce_permission(user, "edit_project")
+def api_apply_macro(project_id: str, macro_id: str) -> ComputedDesign:
+    actor = local_actor()
     prj = get_project(project_id)
     if not prj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -553,8 +472,8 @@ def api_get_computed_design(project_id: str) -> ComputedDesign:
 
 
 @app.post("/api/projects", response_model=ComputedDesign)
-def api_save_and_compute_project(project: Project, user: Optional[dict] = Depends(get_optional_user)) -> ComputedDesign:
-    actor = enforce_permission(user, "edit_project")
+def api_save_and_compute_project(project: Project) -> ComputedDesign:
+    actor = local_actor()
     saved = save_project(project)
     record_audit_log(saved.tenant_id, saved.id, "PROJECT_SAVED", f"Updated '{saved.name}' ({len(saved.loads)} loads, {saved.settings.preferred_vendor}/{saved.settings.plc_vendor})", actor=actor)
     return compute_full_design(saved)
@@ -564,9 +483,8 @@ def api_save_and_compute_project(project: Project, user: Optional[dict] = Depend
 def api_update_layout_positions(
     project_id: str,
     body: LayoutPositionsUpdateRequest,
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> ComputedDesign:
-    actor = enforce_permission(user, "edit_project")
+    actor = local_actor()
     prj = get_project(project_id)
     if not prj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -584,8 +502,8 @@ def api_update_layout_positions(
 
 
 @app.post("/api/projects/{project_id}/layout/reset", response_model=ComputedDesign)
-def api_reset_layout_positions(project_id: str, user: Optional[dict] = Depends(get_optional_user)) -> ComputedDesign:
-    actor = enforce_permission(user, "edit_project")
+def api_reset_layout_positions(project_id: str) -> ComputedDesign:
+    actor = local_actor()
     prj = get_project(project_id)
     if not prj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -596,8 +514,7 @@ def api_reset_layout_positions(project_id: str, user: Optional[dict] = Depends(g
 
 
 @app.delete("/api/projects/{project_id}")
-def api_delete_project(project_id: str, user: Optional[dict] = Depends(get_optional_user)) -> dict[str, bool]:
-    enforce_permission(user, "edit_project")
+def api_delete_project(project_id: str) -> dict[str, bool]:
     ok = delete_project(project_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -611,9 +528,8 @@ async def api_import_loads(
     project_id: str,
     file: UploadFile = File(...),
     mode: str = Form("replace"),
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> ImportLoadsResponse:
-    actor = enforce_permission(user, "edit_project")
+    actor = local_actor()
     prj = get_project(project_id)
     if not prj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -643,9 +559,8 @@ def api_list_custom_catalog(tenant_id: Optional[str] = None) -> list[CustomCatal
 async def api_import_catalog(
     file: UploadFile = File(...),
     tenant_id: str = Form("TENANT-KBAT"),
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> ImportCatalogResponse:
-    actor = enforce_permission(user, "manage_catalog")
+    actor = local_actor()
     raw = await file.read()
     try:
         items, warnings = parse_catalog_file(file.filename or "catalog.csv", raw)
@@ -662,9 +577,7 @@ async def api_import_catalog(
 def api_delete_custom_catalog_item(
     item_id: str,
     tenant_id: Optional[str] = None,
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> dict[str, bool]:
-    enforce_permission(user, "manage_catalog")
     if item_id == "__ALL__":
         clear_custom_catalog(tenant_id=tenant_id)
         return {"deleted": True}
@@ -699,8 +612,7 @@ def api_get_llm_config() -> LlmConfig:
 
 
 @app.post("/api/llm/config", response_model=LlmConfig)
-def api_save_llm_config(cfg: LlmConfig, user: Optional[dict] = Depends(get_optional_user)) -> LlmConfig:
-    enforce_permission(user, "manage_settings")
+def api_save_llm_config(cfg: LlmConfig) -> LlmConfig:
     return save_llm_config(cfg)
 
 
@@ -743,12 +655,12 @@ def api_generate_interlock(project_id: str, body: InterlockRequest) -> Interlock
     return generate_interlock_code(design, body.requirement_text, llm_cfg=get_llm_config())
 
 
-# --- Revision, RBAC Status Promotion, Rollback & ECN Diff Endpoints ---
+# --- Revision, Status Promotion, Rollback & ECN Diff Endpoints ---
 
 class CreateRevisionRequest(BaseModel):
     version_tag: str
     status: str = "Draft"
-    author: str = "Controls Engineer"
+    author: str = ""  # blank -> local_actor()
     summary: str = ""
 
 
@@ -768,13 +680,10 @@ def api_list_revisions(project_id: str) -> list[RevisionRecord]:
 def api_create_revision(
     project_id: str,
     body: CreateRevisionRequest,
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> RevisionRecord:
-    actor = enforce_permission(user, "create_revision")
+    actor = local_actor()
     if body.status not in REVISION_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid status.")
-    if body.status == "Released":
-        enforce_permission(user, "release_revision")
     prj = get_project(project_id)
     if not prj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -806,10 +715,8 @@ def api_update_revision_status(
     project_id: str,
     rev_id: str,
     body: RevisionStatusRequest,
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> RevisionRecord:
-    perm = "release_revision" if body.status == "Released" else "create_revision"
-    actor = enforce_permission(user, perm)
+    actor = local_actor()
     rev = get_revision(rev_id)
     if not rev or rev.project_id != project_id:
         raise HTTPException(status_code=404, detail="Revision not found.")
@@ -827,9 +734,8 @@ def api_update_revision_status(
 def api_restore_revision(
     project_id: str,
     rev_id: str,
-    user: Optional[dict] = Depends(get_optional_user),
 ) -> ComputedDesign:
-    actor = enforce_permission(user, "rollback_revision")
+    actor = local_actor()
     prj = get_project(project_id)
     rev = get_revision(rev_id)
     if not prj or not rev or rev.project_id != project_id:

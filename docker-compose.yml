@@ -37,7 +37,9 @@ services:
     container_name: panelcraft-ai-proxy
     restart: unless-stopped
     ports:
-      - "80:80"
+      # No login: bound to localhost by default. Use "80:80" only on a trusted
+      # network or behind a reverse proxy that adds its own authentication.
+      - "127.0.0.1:80:80"
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
