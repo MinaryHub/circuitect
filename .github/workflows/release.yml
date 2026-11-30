@@ -38,6 +38,13 @@ jobs:
       - name: Bundle embedded Python backend binary
         run: pyinstaller --clean --distpath dist/backend packaging/panelcraft-backend.spec
 
+      - name: Stage app icons for electron-builder
+        shell: bash
+        run: |
+          mkdir -p desktop/build
+          cp assets/icons/icon-1024.png desktop/build/icon.png
+          cp assets/icons/icon.ico desktop/build/icon.ico
+
       - name: Install Desktop (Electron) dependencies & build installer
         working-directory: desktop
         run: |

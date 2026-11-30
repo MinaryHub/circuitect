@@ -1,12 +1,13 @@
 {
   "name": "panelcraft-ai-mobile",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "PanelCraft AI Android APK / AAB mobile & tablet packaging via Capacitor",
   "scripts": {
     "cap:add:android": "npx cap add android",
     "cap:sync": "npx cap sync android",
-    "android:apk": "npx cap sync android && cd android && ./gradlew assembleRelease",
-    "android:aab": "npx cap sync android && cd android && ./gradlew bundleRelease"
+    "android:apk": "npx cap sync android && npm run assets && cd android && ./gradlew assembleRelease",
+    "android:aab": "npx cap sync android && npm run assets && cd android && ./gradlew bundleRelease",
+    "assets": "npx @capacitor/assets generate --android --iconBackgroundColor '#1636A8' --splashBackgroundColor '#F3F5F9' --splashBackgroundColorDark '#0A1640'"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.0",
