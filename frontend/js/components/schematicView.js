@@ -2,6 +2,7 @@
 
 import { api } from "../api.js";
 import { getLang, t } from "../i18n.js";
+import { esc, won } from "../util.js";
 
 let activeSheetIndex = 0;
 let currentZoom = 1.0;
@@ -16,23 +17,22 @@ export function renderSchematicView(container, design) {
     .map(
       (sh, i) =>
         `<button type="button" class="sheet-tab ${i === activeSheetIndex ? "active" : ""}" data-sheet-idx="${i}">
-          ${sh.code}: ${sh.title}
+          ${esc(sh.code)}: ${esc(sh.title)}
         </button>`
     )
     .join("");
 
   const termRows = terminals
-    .slice(0, 60)
     .map(
       (tr) => `
       <tr>
-        <td class="mono" style="font-weight:700">${tr.strip}:${String(tr.terminal_no).padStart(3, "0")}</td>
-        <td class="mono">${tr.wire_number}</td>
-        <td class="num">${tr.wire_sq} SQ</td>
-        <td class="mono">${tr.wire_color}</td>
-        <td>${tr.from_device}</td>
-        <td>${tr.to_device}</td>
-        <td>${tr.signal}</td>
+        <td class="mono" style="font-weight:700">${esc(tr.strip)}:${String(tr.terminal_no).padStart(3, "0")}</td>
+        <td class="mono">${esc(tr.wire_number)}</td>
+        <td class="num">${esc(tr.wire_sq)} SQ</td>
+        <td class="mono">${esc(tr.wire_color)}</td>
+        <td>${esc(tr.from_device)}</td>
+        <td>${esc(tr.to_device)}</td>
+        <td>${esc(tr.signal)}</td>
       </tr>`
     )
     .join("");
@@ -46,9 +46,11 @@ export function renderSchematicView(container, design) {
             <p class="panel-subtitle">${t("v4Sub")}</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button id="btnZoomOut" class="btn btn-secondary btn-sm" type="button">−</button>
-            <button id="btnZoomReset" class="btn btn-secondary btn-sm mono" type="button">${Math.round(currentZoom * 100)}%</button>
-            <button id="btnZoomIn" class="btn btn-secondary btn-sm" type="button">+</button>
+            <div class="zoom-group" title="${esc(t("zoomHint"))}">
+              <button id="btnZoomOut" class="btn btn-secondary btn-sm" type="button" aria-label="Zoom out">−</button>
+              <button id="btnZoomReset" class="btn btn-secondary btn-sm mono" type="button" aria-label="Reset zoom">${Math.round(currentZoom * 100)}%</button>
+              <button id="btnZoomIn" class="btn btn-secondary btn-sm" type="button" aria-label="Zoom in">+</button>
+            </div>
             <a class="btn btn-secondary btn-sm" href="${api.exportUrl(project.id, "svg", { sheet: activeSheet.sheet_no })}">SVG</a>
             <a class="btn btn-secondary btn-sm" href="${api.exportUrl(project.id, "eplan_aml")}">EPLAN AML</a>
             <a class="btn btn-primary btn-sm" href="${api.exportUrl(project.id, "dxf")}">AutoCAD DXF</a>
@@ -68,11 +70,11 @@ export function renderSchematicView(container, design) {
         <div class="panel-header">
           <div>
             <h2 class="panel-title">${t("v4TermTitle")}</h2>
-            <p class="panel-subtitle">${terminals.length} ${isKo ? "단자 포인트" : "terminal points"}</p>
+            <p class="panel-subtitle">${esc(t("terminalsShowing", { n: terminals.length }))}</p>
           </div>
           <a class="btn btn-secondary btn-sm" href="${api.exportUrl(project.id, "terminals_csv")}">${t("btnTermCsv")}</a>
         </div>
-        <div class="table-wrap" style="max-height:360px;overflow-y:auto">
+        <div class="table-wrap sticky-head" style="max-height:420px;overflow-y:auto" data-keep-scroll="terminals">
           <table class="data-table">
             <thead>
               <tr>
@@ -92,30 +94,42 @@ export function renderSchematicView(container, design) {
     </div>
   `;
 
+  // Zoom by resizing the SVG (not CSS transform) so the scroll area grows with
+  // the drawing instead of clipping it.
+  const stage = container.querySelector("#schematicStage");
   const applyZoom = () => {
     const svg = container.querySelector(".schematic-svg");
-    if (svg) svg.style.transform = `scale(${currentZoom})`;
+    if (svg) {
+      svg.style.transform = "";
+      svg.style.width = `${currentZoom * 100}%`;
+      svg.style.maxWidth = "none";
+    }
     container.querySelector("#btnZoomReset").textContent = `${Math.round(currentZoom * 100)}%`;
   };
   applyZoom();
+  const setZoom = (z) => {
+    currentZoom = Math.min(3.0, Math.max(0.5, +z.toFixed(2)));
+    applyZoom();
+  };
 
-  container.querySelector("#btnZoomIn").addEventListener("click", () => {
-    currentZoom = Math.min(2.0, +(currentZoom + 0.15).toFixed(2));
-    applyZoom();
-  });
-  container.querySelector("#btnZoomOut").addEventListener("click", () => {
-    currentZoom = Math.max(0.6, +(currentZoom - 0.15).toFixed(2));
-    applyZoom();
-  });
-  container.querySelector("#btnZoomReset").addEventListener("click", () => {
-    currentZoom = 1.0;
-    applyZoom();
-  });
+  container.querySelector("#btnZoomIn").addEventListener("click", () => setZoom(currentZoom + 0.15));
+  container.querySelector("#btnZoomOut").addEventListener("click", () => setZoom(currentZoom - 0.15));
+  container.querySelector("#btnZoomReset").addEventListener("click", () => setZoom(1.0));
+  stage.addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setZoom(currentZoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    },
+    { passive: false }
+  );
 
   container.querySelectorAll("[data-sheet-idx]").forEach((btn) => {
     btn.addEventListener("click", () => {
       activeSheetIndex = Number(btn.dataset.sheetIdx);
       renderSchematicView(container, design);
+      container.querySelector(`[data-sheet-idx="${activeSheetIndex}"]`)?.focus();
     });
   });
 
@@ -125,7 +139,7 @@ export function renderSchematicView(container, design) {
       const dev = el.getAttribute("data-device") || "";
       const desc = el.getAttribute("data-desc") || "";
       inspector.innerHTML = `
-        <span><strong class="mono" style="color:var(--accent-blue)">${dev}</strong> — ${desc}</span>
+        <span><strong class="mono" style="color:var(--accent-blue)">${esc(dev)}</strong> — ${esc(desc)}</span>
         <span class="tag-pill">SSOT Synced</span>
       `;
     });

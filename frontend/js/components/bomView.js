@@ -2,10 +2,8 @@
 
 import { api } from "../api.js";
 import { getLang, t } from "../i18n.js";
+import { esc, won } from "../util.js";
 
-function won(n) {
-  return `₩${Number(n || 0).toLocaleString()}`;
-}
 
 export function renderBomView(container, design) {
   const { project, power_summary: s, load_calculations: calcs, bom, bom_total_krw } = design;
@@ -24,15 +22,15 @@ export function renderBomView(container, design) {
     .map(
       (sc) => `
       <tr>
-        <td class="mono" style="font-weight:700">${sc.tag}</td>
-        <td>${sc.name}</td>
-        <td class="mono">${sc.upstream_part} (${sc.upstream_rating_a}AT)</td>
-        <td class="mono">${sc.downstream_part} (${sc.downstream_rating_a}AT · Icu ${sc.downstream_icu_ka}kA)</td>
+        <td class="mono" style="font-weight:700">${esc(sc.tag)}</td>
+        <td>${esc(sc.name)}</td>
+        <td class="mono">${esc(sc.upstream_part)} (${esc(sc.upstream_rating_a)}AT)</td>
+        <td class="mono">${esc(sc.downstream_part)} (${esc(sc.downstream_rating_a)}AT · Icu ${esc(sc.downstream_icu_ka)}kA)</td>
         <td class="num"><strong>${sc.ik3_branch_ka} kA</strong></td>
-        <td class="num">${sc.selectivity_ratio}×</td>
+        <td class="num">${esc(sc.selectivity_ratio)}×</td>
         <td>${coordBadge(sc.coordination_status)}</td>
         <td>${sc.breaking_ok ? `<span class="sev-badge sev-INFO" style="background:var(--ok-bg);color:var(--ok-green)">Icu OK</span>` : `<span class="sev-badge sev-ERROR">Icu FAIL</span>`}</td>
-        <td style="font-size:11.5px;color:var(--ink-secondary)">${sc.note}</td>
+        <td style="font-size:11.5px;color:var(--ink-secondary)">${esc(sc.note)}</td>
       </tr>`
     )
     .join("");
@@ -41,20 +39,20 @@ export function renderBomView(container, design) {
     .map(
       (c) => `
       <tr>
-        <td class="mono" style="font-weight:700">${c.tag}</td>
-        <td>${c.name}</td>
+        <td class="mono" style="font-weight:700">${esc(c.tag)}</td>
+        <td>${esc(c.name)}</td>
         <td class="mono" style="font-size:11.5px">
           <a href="${api.exportEmaUrl(project.id, c.eplan_macro)}" style="color:var(--accent-blue);text-decoration:none" title="Download EPLAN Window Macro (.ema)">
-            ${c.eplan_macro} <span class="tag-pill" style="font-size:10px;padding:1px 5px">Var ${c.eplan_macro_variant || "A"}</span>
+            ${esc(c.eplan_macro)} <span class="tag-pill" style="font-size:10px;padding:1px 5px">Var ${c.eplan_macro_variant || "A"}</span>
           </a>
         </td>
-        <td class="num">${c.rated_current_a} A</td>
-        <td class="num">${c.starting_current_a} A</td>
-        <td class="num">${project.settings.standard_profile === "UL 508A" ? `${c.wire_sq}SQ / ${c.wire_awg}` : `${c.wire_sq} SQ`}</td>
-        <td class="num" style="color:${c.voltage_drop_pct > 3 ? "var(--err-red)" : "var(--ok-green)"}">${c.voltage_drop_pct}%</td>
-        <td class="mono">${c.breaker_part} (${c.breaker_icu_ka}kA)</td>
-        <td class="num">${c.heat_loss_w} W</td>
-        <td class="mono" style="font-size:11.5px;color:var(--ink-secondary)">${c.formula_trace}</td>
+        <td class="num">${esc(c.rated_current_a)} A</td>
+        <td class="num">${esc(c.starting_current_a)} A</td>
+        <td class="num">${project.settings.standard_profile === "UL 508A" ? `${esc(c.wire_sq)}SQ / ${esc(c.wire_awg)}` : `${esc(c.wire_sq)} SQ`}</td>
+        <td class="num" style="color:${c.voltage_drop_pct > 3 ? "var(--err-red)" : "var(--ok-green)"}">${esc(c.voltage_drop_pct)}%</td>
+        <td class="mono">${esc(c.breaker_part)} (${esc(c.breaker_icu_ka)}kA)</td>
+        <td class="num">${esc(c.heat_loss_w)} W</td>
+        <td class="mono" style="font-size:11.5px;color:var(--ink-secondary)">${esc(c.formula_trace)}</td>
       </tr>`
     )
     .join("");
@@ -63,19 +61,19 @@ export function renderBomView(container, design) {
     .map(
       (b) => `
       <tr>
-        <td class="num">${b.line_no}</td>
-        <td><strong>${b.category}</strong></td>
-        <td class="mono" style="font-size:12px">${b.iec_tags.join(", ")}</td>
-        <td>${b.manufacturer}</td>
+        <td class="num">${esc(b.line_no)}</td>
+        <td><strong>${esc(b.category)}</strong></td>
+        <td class="mono" style="font-size:12px">${esc(b.iec_tags.join(", "))}</td>
+        <td>${esc(b.manufacturer)}</td>
         <td class="mono" style="font-weight:700;color:${b.lifecycle_status.includes("사내표준") ? "var(--ok-green)" : "var(--accent-blue)"}">
-          ${b.part_number}
+          ${esc(b.part_number)}
           ${b.lifecycle_status.includes("사내표준") ? `<span class="sev-badge sev-INFO" style="margin-left:4px">${isKo ? "사내DB" : "CUSTOM"}</span>` : ""}
         </td>
-        <td>${b.spec}</td>
-        <td class="num">${b.quantity} ${b.unit && b.unit !== "EA" ? b.unit : ""}</td>
+        <td>${esc(b.spec)}</td>
+        <td class="num">${esc(b.quantity)} ${b.unit && b.unit !== "EA" ? b.unit : ""}</td>
         <td class="num">${won(b.unit_price_krw)}</td>
         <td class="num">${won(b.total_price_krw)}</td>
-        <td class="num">${b.lead_time_days}${isKo ? "일" : "d"}</td>
+        <td class="num">${esc(b.lead_time_days)}${isKo ? "일" : "d"}</td>
       </tr>`
     )
     .join("");
@@ -91,7 +89,7 @@ export function renderBomView(container, design) {
             </div>
           </div>
           <div class="panel-body">
-            <table class="data-table">
+            <table class="data-table kv-table">
               <tbody>
                 <tr><td>${isKo ? "설비 총 연결 / 수용 용량" : "Connected / Demand Power"}</td><td class="num"><strong>${s.total_connected_kw} kW</strong> / ${s.total_demand_kw} kW</td></tr>
                 <tr><td>${isKo ? "주전원 정격 / 수용 전류" : "Rated / Demand Current"}</td><td class="num">${s.total_rated_current_a} A / <strong>${s.total_demand_current_a} A</strong></td></tr>
@@ -114,7 +112,7 @@ export function renderBomView(container, design) {
             ${thm ? `<span class="tag-pill" style="background:${thm.cooling_mode === "PANEL_AC" ? "var(--warn-bg);color:var(--warn-amber)" : "var(--ok-bg);color:var(--ok-green)"}">${thm.cooling_mode}</span>` : ""}
           </div>
           <div class="panel-body">
-            <table class="data-table">
+            <table class="data-table kv-table">
               <tbody>
                 <tr><td>${isKo ? "제어반 내부 총 발열량 (Q) / 자연방열 (P_nat)" : "Total Heat Loss (Q) / Natural Dissipation"}</td><td class="num"><strong>${s.total_heat_loss_w} W</strong> / ${thm ? `${thm.natural_dissipation_w} W (Ae ${thm.effective_surface_m2} m²)` : "-"}</td></tr>
                 <tr><td>${isKo ? "미냉각 예상 온도 → 냉각 후 내부 온도" : "Predicted Uncooled → Cooled Internal Temp"}</td><td class="num">${thm ? `<span style="color:${thm.predicted_uncooled_temp_c > project.settings.max_internal_temp_c ? "var(--err-red)" : "var(--ok-green)"}">${thm.predicted_uncooled_temp_c}°C</span> → <strong style="color:var(--ok-green)">${thm.predicted_cooled_temp_c}°C</strong> (Δ+${thm.thermal_margin_c}K)` : "-"}</td></tr>

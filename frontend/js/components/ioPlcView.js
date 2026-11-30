@@ -2,6 +2,7 @@
 
 import { api } from "../api.js";
 import { getLang, t } from "../i18n.js";
+import { esc, won } from "../util.js";
 
 export function renderIoPlcView(container, design, showToast) {
   const { project, plc_modules: modules, plc_channels: channels, plc_st_code: stCode } = design;
@@ -14,16 +15,16 @@ export function renderIoPlcView(container, design, showToast) {
       return `
         <div class="plc-slot">
           <div class="plc-slot-head">
-            <span>SLOT ${m.slot}</span>
-            <span class="tag-pill ${pillCls}">${m.module_type}</span>
+            <span>SLOT ${esc(m.slot)}</span>
+            <span class="tag-pill ${pillCls}">${esc(m.module_type)}</span>
           </div>
-          <div class="plc-slot-pn">${m.part_number}</div>
-          <div style="font-size:11px;color:var(--ink-muted)">${m.channels > 0 ? `${m.used_channels}/${m.channels} pt (${pct}%)` : (isKo ? "시스템 기본" : "System Base")}</div>
+          <div class="plc-slot-pn">${esc(m.part_number)}</div>
+          <div style="font-size:11px;color:var(--ink-muted)">${m.channels > 0 ? `${esc(m.used_channels)}/${esc(m.channels)} pt (${pct}%)` : (isKo ? "시스템 기본" : "System Base")}</div>
           ${
             m.channels > 0
               ? `<div class="plc-slot-bar"><div class="plc-slot-fill" style="width:${pct}%"></div></div>
-                 <div class="mono" style="font-size:10.5px;color:var(--ink-secondary)">${m.start_address} ~ ${m.end_address}</div>`
-              : `<div style="font-size:10.5px;color:var(--ink-secondary)">${m.manufacturer}</div>`
+                 <div class="mono" style="font-size:10.5px;color:var(--ink-secondary)">${esc(m.start_address)} ~ ${esc(m.end_address)}</div>`
+              : `<div style="font-size:10.5px;color:var(--ink-secondary)">${esc(m.manufacturer)}</div>`
           }
         </div>`;
     })
@@ -85,10 +86,10 @@ export function renderIoPlcView(container, design, showToast) {
               <option value="AI">AI (${channels.filter((c) => c.io_type === "AI").length})</option>
               <option value="AO">AO (${channels.filter((c) => c.io_type === "AO").length})</option>
             </select>
-            <input id="ioSearchInput" class="input" placeholder="${isKo ? "주소·태그·신호명 검색..." : "Search address, tag, signal..."}" style="width:200px" />
+            <input id="ioSearchInput" class="input" type="search" placeholder="${isKo ? "주소·태그·신호명 검색..." : "Search address, tag, signal..."}" style="width:200px" />
           </div>
         </div>
-        <div class="table-wrap" style="max-height:360px;overflow-y:auto">
+        <div class="table-wrap sticky-head" style="max-height:420px;overflow-y:auto" data-keep-scroll="io">
           <table class="data-table">
             <thead>
               <tr>
@@ -137,7 +138,7 @@ export function renderIoPlcView(container, design, showToast) {
   container.querySelector("#btnGenInterlock").addEventListener("click", async () => {
     const reqText = txtReq.value.trim();
     if (!reqText) {
-      showToast(isKo ? "인터록 요구사항을 입력하거나 예시를 선택하세요." : "Please enter interlock requirements or select a preset.");
+      showToast(isKo ? "인터록 요구사항을 입력하거나 예시를 선택하세요." : "Please enter interlock requirements or select a preset.", "error");
       return;
     }
     const btn = container.querySelector("#btnGenInterlock");
@@ -150,10 +151,10 @@ export function renderIoPlcView(container, design, showToast) {
         .map(
           (a) => `
           <tr>
-            <td class="mono" style="font-weight:700;color:var(--err-red)">${a.alarm_code}</td>
-            <td>${a.condition}</td>
-            <td>${a.action}</td>
-            <td>${a.reset_policy}</td>
+            <td class="mono" style="font-weight:700;color:var(--err-red)">${esc(a.alarm_code)}</td>
+            <td>${esc(a.condition)}</td>
+            <td>${esc(a.action)}</td>
+            <td>${esc(a.reset_policy)}</td>
             <td class="mono" style="font-size:11.5px">${a.related_io.join(", ") || "-"}</td>
           </tr>`
         )
@@ -178,7 +179,7 @@ export function renderIoPlcView(container, design, showToast) {
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
             <strong style="font-size:13px">FB_InterlockAndAlarm.st</strong>
-            <button id="btnDownloadIlSt" class="btn btn-secondary btn-sm" type="button">Download .st</button>
+            <button id="btnDownloadIlSt" class="btn btn-secondary btn-sm" type="button">${isKo ? ".st 다운로드" : "Download .st"}</button>
           </div>
           <pre class="code-block" id="ilCodePre"></pre>
         </div>
@@ -195,7 +196,7 @@ export function renderIoPlcView(container, design, showToast) {
       });
       showToast(isKo ? `ST 인터록 생성 완료 (${res.alarms.length}건)` : `Generated ST interlock block (${res.alarms.length} alarm rules).`);
     } catch (err) {
-      showToast(err.message);
+      showToast(err.message, "error");
     } finally {
       btn.disabled = false;
       btn.textContent = t("btnGenIl");
@@ -219,18 +220,22 @@ export function renderIoPlcView(container, design, showToast) {
         ch.wire_number.toLowerCase().includes(q)
       );
     });
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">${isKo ? "검색 결과가 없습니다." : "No matching I/O points."}</td></tr>`;
+      return;
+    }
     tbody.innerHTML = filtered
       .map(
         (ch) => `
         <tr>
-          <td><span class="tag-pill pill-${ch.io_type.toLowerCase()}">${ch.io_type}</span></td>
-          <td class="mono" style="font-weight:700">${ch.plc_address}</td>
-          <td class="mono">S${ch.slot}.${String(ch.point_index).padStart(2, "0")}</td>
-          <td class="mono">${ch.terminal_tag}</td>
-          <td class="mono">${ch.wire_number}</td>
-          <td class="mono">${ch.unit_tag}</td>
-          <td>${ch.signal_name}</td>
-          <td class="mono">${ch.voltage}</td>
+          <td><span class="tag-pill pill-${ch.io_type.toLowerCase()}">${esc(ch.io_type)}</span></td>
+          <td class="mono" style="font-weight:700">${esc(ch.plc_address)}</td>
+          <td class="mono">S${esc(ch.slot)}.${String(ch.point_index).padStart(2, "0")}</td>
+          <td class="mono">${esc(ch.terminal_tag)}</td>
+          <td class="mono">${esc(ch.wire_number)}</td>
+          <td class="mono">${esc(ch.unit_tag)}</td>
+          <td>${esc(ch.signal_name)}</td>
+          <td class="mono">${esc(ch.voltage)}</td>
         </tr>`
       )
       .join("");

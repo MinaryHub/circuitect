@@ -2,17 +2,16 @@
 
 import { api } from "../api.js";
 import { getLang, t } from "../i18n.js";
+import { confirmDialog, esc, withBusy, won } from "../util.js";
 
-function won(n) {
-  return `₩${Number(n || 0).toLocaleString()}`;
-}
 
-export async function renderRevisionsView(container, design, onReloadDesign, showToast) {
+export async function renderRevisionsView(container, design, onReloadDesign, showToast, isCurrent = () => true) {
   const { project } = design;
   const [revisions, auditLogs] = await Promise.all([
     api.listRevisions(project.id),
     api.listAuditLogs(project.tenant_id),
   ]);
+  if (!isCurrent()) return;
   const nextVer = `Rev.${String.fromCharCode(65 + Math.min(revisions.length, 25))}`;
   const isKo = getLang() === "ko";
 
@@ -21,28 +20,28 @@ export async function renderRevisionsView(container, design, onReloadDesign, sho
         .map(
           (r) => `
           <tr>
-            <td class="mono" style="font-weight:700">${r.version_tag}</td>
+            <td class="mono" style="font-weight:700">${esc(r.version_tag)}</td>
             <td>
-              <select class="input-inline" data-rev-status="${r.id}" style="font-weight:600;width:118px">
+              <select class="input-inline" data-rev-status="${esc(r.id)}" data-prev="${esc(r.status)}" style="font-weight:600;width:118px" aria-label="Status ${esc(r.version_tag)}">
                 <option value="Draft" ${r.status === "Draft" ? "selected" : ""}>Draft</option>
                 <option value="In Review" ${r.status === "In Review" ? "selected" : ""}>In Review</option>
                 <option value="Released" ${r.status === "Released" ? "selected" : ""}>Released</option>
               </select>
             </td>
             <td>${r.summary || "-"}</td>
-            <td>${r.author}</td>
+            <td>${esc(r.author)}</td>
             <td class="num">${won(r.bom_total_krw)}</td>
-            <td class="num">${r.total_io_points} pt</td>
-            <td class="num">${r.error_count === 0 ? '<span class="sev-badge sev-INFO">PASS</span>' : `<span class="sev-badge sev-ERROR">${r.error_count} ERR</span>`}</td>
-            <td class="mono" style="font-size:12px;color:var(--ink-muted)">${r.created_at}</td>
-            <td><button class="btn btn-secondary btn-sm" data-restore-rev="${r.id}" data-rev-tag="${r.version_tag}" type="button">${t("btnRestore")}</button></td>
+            <td class="num">${esc(r.total_io_points)} pt</td>
+            <td class="num">${r.error_count === 0 ? '<span class="sev-badge sev-INFO">PASS</span>' : `<span class="sev-badge sev-ERROR">${esc(r.error_count)} ERR</span>`}</td>
+            <td class="mono" style="font-size:12px;color:var(--ink-muted)">${esc(r.created_at)}</td>
+            <td><button class="btn btn-secondary btn-sm" data-restore-rev="${esc(r.id)}" data-rev-tag="${esc(r.version_tag)}" type="button">${t("btnRestore")}</button></td>
           </tr>`
         )
         .join("")
     : `<tr><td colspan="9" style="text-align:center;color:var(--ink-muted);padding:24px">${isKo ? "아직 저장된 리비전이 없습니다. 첫 리비전 스냅샷(Rev.A)을 발행해 보세요." : "No revisions saved yet. Create your first baseline snapshot (Rev.A) above."}</td></tr>`;
 
   const optionsHtml = revisions
-    .map((r) => `<option value="${r.id}">${r.version_tag} (${r.created_at})</option>`)
+    .map((r) => `<option value="${esc(r.id)}">${esc(r.version_tag)} (${esc(r.created_at)})</option>`)
     .join("");
 
   container.innerHTML = `
@@ -139,7 +138,7 @@ export async function renderRevisionsView(container, design, onReloadDesign, sho
           </div>
           <span class="tag-pill">${auditLogs.length} ${isKo ? "건" : "events"}</span>
         </div>
-        <div class="table-wrap" style="max-height:260px;overflow-y:auto">
+        <div class="table-wrap sticky-head" style="max-height:260px;overflow-y:auto">
           <table class="data-table">
             <thead>
               <tr>
@@ -157,11 +156,11 @@ export async function renderRevisionsView(container, design, onReloadDesign, sho
                       .map(
                         (a) => `
                       <tr>
-                        <td><span class="tag-pill">${a.action}</span></td>
-                        <td class="mono">${a.project_id}</td>
-                        <td>${a.detail}</td>
-                        <td>${a.actor}</td>
-                        <td class="mono" style="font-size:11.5px;color:var(--ink-muted)">${a.created_at}</td>
+                        <td><span class="tag-pill">${esc(a.action)}</span></td>
+                        <td class="mono">${esc(a.project_id)}</td>
+                        <td>${esc(a.detail)}</td>
+                        <td>${esc(a.actor)}</td>
+                        <td class="mono" style="font-size:11.5px;color:var(--ink-muted)">${esc(a.created_at)}</td>
                       </tr>`
                       )
                       .join("")
@@ -174,34 +173,56 @@ export async function renderRevisionsView(container, design, onReloadDesign, sho
     </div>
   `;
 
-  container.querySelector("#btnSaveRevision").addEventListener("click", async () => {
-    const payload = {
-      version_tag: container.querySelector("#revTag").value.trim() || nextVer,
-      status: container.querySelector("#revStatus").value,
-      author: container.querySelector("#revAuthor").value.trim() || "Controls Engineer",
-      summary: container.querySelector("#revSummary").value.trim() || "Baseline snapshot",
-    };
-    await api.createRevision(project.id, payload);
-    showToast(isKo ? `${payload.version_tag} 리비전이 저장되었습니다.` : `Saved revision ${payload.version_tag}.`);
-    await renderRevisionsView(container, design, onReloadDesign, showToast);
-  });
+  container.querySelector("#btnSaveRevision").addEventListener("click", (e) =>
+    withBusy(e.currentTarget, async () => {
+      const payload = {
+        version_tag: container.querySelector("#revTag").value.trim() || nextVer,
+        status: container.querySelector("#revStatus").value,
+        author: container.querySelector("#revAuthor").value.trim() || "Controls Engineer",
+        summary: container.querySelector("#revSummary").value.trim() || "Baseline snapshot",
+      };
+      try {
+        await api.createRevision(project.id, payload);
+        showToast(isKo ? `${payload.version_tag} 리비전이 저장되었습니다.` : `Saved revision ${payload.version_tag}.`, "success");
+        await renderRevisionsView(container, design, onReloadDesign, showToast);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    })
+  );
 
-  // Status promotion
+  // Status promotion (reverts the select if the server rejects it, e.g. RBAC 403)
   container.querySelectorAll("[data-rev-status]").forEach((sel) => {
     sel.addEventListener("change", async () => {
-      await api.updateRevisionStatus(project.id, sel.dataset.revStatus, sel.value);
-      showToast(isKo ? `결재 상태가 ${sel.value}(으)로 변경되었습니다.` : `Revision status updated to ${sel.value}.`);
+      sel.disabled = true;
+      try {
+        await api.updateRevisionStatus(project.id, sel.dataset.revStatus, sel.value);
+        sel.dataset.prev = sel.value;
+        showToast(isKo ? `결재 상태가 ${sel.value}(으)로 변경되었습니다.` : `Revision status updated to ${sel.value}.`, "success");
+      } catch (err) {
+        sel.value = sel.dataset.prev;
+        showToast(err.message, "error");
+      } finally {
+        sel.disabled = false;
+      }
     });
   });
 
-  // Snapshot rollback / restore
+  // Snapshot rollback / restore (destructive → confirm first)
   container.querySelectorAll("[data-restore-rev]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const revId = btn.dataset.restoreRev;
       const revTag = btn.dataset.revTag;
-      const restored = await api.restoreRevision(project.id, revId);
-      showToast(isKo ? `${revTag} 스냅샷 시점으로 복원되었습니다.` : `Restored project state to ${revTag}.`);
-      await onReloadDesign(restored);
+      if (!(await confirmDialog(t("confirmRestoreRev", { tag: revTag }), { okLabel: t("btnRestore") }))) return;
+      await withBusy(btn, async () => {
+        try {
+          const restored = await api.restoreRevision(project.id, revId);
+          showToast(isKo ? `${revTag} 스냅샷 시점으로 복원되었습니다.` : `Restored project state to ${revTag}.`, "success");
+          await onReloadDesign(restored);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
     });
   });
 
@@ -212,16 +233,22 @@ export async function renderRevisionsView(container, design, onReloadDesign, sho
     targSel.selectedIndex = 0;
 
     const runDiff = async () => {
-      const diff = await api.diffRevisions(project.id, baseSel.value, targSel.value);
       const out = container.querySelector("#diffOutput");
+      let diff;
+      try {
+        diff = await api.diffRevisions(project.id, baseSel.value, targSel.value);
+      } catch (err) {
+        out.innerHTML = `<div class="empty-state">${esc(err.message)}</div>`;
+        return;
+      }
       const costSign = diff.bom_cost_delta_krw >= 0 ? "+" : "";
       const ioSign = diff.io_points_delta >= 0 ? "+" : "";
       out.innerHTML = `
         <div class="stack-gap">
           <div style="display:flex;gap:12px;flex-wrap:wrap">
-            <span class="tag-pill">${diff.base_version} → ${diff.target_version}</span>
+            <span class="tag-pill">${esc(diff.base_version)} → ${esc(diff.target_version)}</span>
             <span class="tag-pill">BOM Delta: ${costSign}${won(diff.bom_cost_delta_krw)}</span>
-            <span class="tag-pill">PLC I/O Delta: ${ioSign}${diff.io_points_delta} pt</span>
+            <span class="tag-pill">PLC I/O Delta: ${ioSign}${esc(diff.io_points_delta)} pt</span>
           </div>
           <div class="grid-2">
             <div>
@@ -231,9 +258,9 @@ export async function renderRevisionsView(container, design, onReloadDesign, sho
                   ? diff.load_changes
                       .map(
                         (c) => `<div style="padding:6px 0;border-bottom:1px solid var(--border-subtle)">
-                          <span class="diff-badge diff-${c.type}">${c.type}</span>
-                          <strong class="mono" style="margin:0 6px">${c.tag}</strong>
-                          <span>${c.detail}</span>
+                          <span class="diff-badge diff-${esc(c.type)}">${esc(c.type)}</span>
+                          <strong class="mono" style="margin:0 6px">${esc(c.tag)}</strong>
+                          <span>${esc(c.detail)}</span>
                         </div>`
                       )
                       .join("")
@@ -247,10 +274,10 @@ export async function renderRevisionsView(container, design, onReloadDesign, sho
                   ? diff.bom_changes
                       .map(
                         (b) => `<div style="padding:6px 0;border-bottom:1px solid var(--border-subtle)">
-                          <span class="diff-badge diff-${b.type}">${b.type}</span>
-                          <strong class="mono" style="margin:0 6px">${b.part_number}</strong>
-                          <span class="mono" style="font-weight:700">${b.qty_delta}</span>
-                          <span style="color:var(--ink-muted);font-size:12px"> (${b.spec})</span>
+                          <span class="diff-badge diff-${esc(b.type)}">${esc(b.type)}</span>
+                          <strong class="mono" style="margin:0 6px">${esc(b.part_number)}</strong>
+                          <span class="mono" style="font-weight:700">${esc(b.qty_delta)}</span>
+                          <span style="color:var(--ink-muted);font-size:12px"> (${esc(b.spec)})</span>
                         </div>`
                       )
                       .join("")

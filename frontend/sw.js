@@ -1,11 +1,20 @@
-/** PanelCraft AI Service Worker for offline shell caching & Android/Desktop PWA installability */
-const CACHE_NAME = "panelcraft-ai-v0.8.0";
+/** PanelCraft AI Service Worker — offline app shell (network-first) for Android/Desktop PWA installs */
+const CACHE_NAME = "panelcraft-ai-v0.9.0";
 const SHELL_ASSETS = [
   "/",
   "/styles/app.css",
   "/js/app.js",
   "/js/api.js",
   "/js/i18n.js",
+  "/js/util.js",
+  "/js/components/bomView.js",
+  "/js/components/ioPlcView.js",
+  "/js/components/layoutView.js",
+  "/js/components/loadTable.js",
+  "/js/components/revisionView.js",
+  "/js/components/schematicView.js",
+  "/js/components/verifyView.js",
+  "/icons/icon.svg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/manifest.json",
@@ -28,10 +37,26 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET" || event.request.url.includes("/api/")) {
+  const url = new URL(event.request.url);
+  // Never cache API calls, MCP, or cross-origin requests.
+  if (
+    event.request.method !== "GET" ||
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/mcp")
+  ) {
     return;
   }
+  // Network-first: always serve fresh code when online, refresh the cache, fall back offline.
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(event.request)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request).then((hit) => hit || caches.match("/")))
   );
 });

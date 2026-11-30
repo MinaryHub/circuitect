@@ -2,13 +2,11 @@
 
 import { api } from "../api.js";
 import { getLang, t } from "../i18n.js";
+import { esc, won } from "../util.js";
 
 let thermalMode = false;
 let layoutZoom = 1.0;
 
-function won(n) {
-  return `₩${Number(n || 0).toLocaleString()}`;
-}
 
 export function renderLayoutView(container, design, onReloadDesign, showToast) {
   const { project, panel_layout: layout, power_summary: s } = design;
@@ -28,9 +26,9 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
           .map(
             (iss) => `
           <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:var(--radius-sm);background:${iss.severity === "ERROR" ? "var(--err-red-soft)" : "var(--warn-amber-soft)"};border:1px solid ${iss.severity === "ERROR" ? "#fca5a5" : "#fcd34d"};font-size:12.5px">
-            <span class="sev-badge sev-${iss.severity}">${iss.code}</span>
-            <strong>${iss.targets.join(" ↔ ")}</strong>
-            <span>${iss.message}</span>
+            <span class="sev-badge sev-${esc(iss.severity)}">${esc(iss.code)}</span>
+            <strong>${esc(iss.targets.join(" ↔ "))}</strong>
+            <span>${esc(iss.message)}</span>
           </div>`
           )
           .join("")}
@@ -43,10 +41,10 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
     .map(
       (w) => `
       <tr>
-        <td class="mono" style="font-weight:700">${w.wire_sq} SQ (${w.wire_awg})</td>
-        <td>${w.purpose}</td>
-        <td class="num">${w.route_count}</td>
-        <td class="num" style="font-weight:700;color:var(--accent-blue)">${w.total_length_m} m</td>
+        <td class="mono" style="font-weight:700">${esc(w.wire_sq)} SQ (${esc(w.wire_awg)})</td>
+        <td>${esc(w.purpose)}</td>
+        <td class="num">${esc(w.route_count)}</td>
+        <td class="num" style="font-weight:700;color:var(--accent-blue)">${esc(w.total_length_m)} m</td>
         <td class="num">${won(w.unit_price_per_m_krw)}/m</td>
         <td class="num">${won(w.total_price_krw)}</td>
       </tr>`
@@ -57,14 +55,14 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
     .map(
       (c) => `
       <tr>
-        <td class="mono" style="font-weight:700">${c.tag}</td>
+        <td class="mono" style="font-weight:700">${esc(c.tag)}</td>
         <td><span class="tag-pill">${ZONE_LABELS[c.zone] || c.zone}</span></td>
-        <td>${c.label}</td>
-        <td class="mono" style="color:var(--accent-blue)">${c.part_number}</td>
+        <td>${esc(c.label)}</td>
+        <td class="mono" style="color:var(--accent-blue)">${esc(c.part_number)}</td>
         <td class="num">(${Math.round(c.x_mm)}, ${Math.round(c.y_mm)})</td>
         <td class="num">${Math.round(c.w_mm)} × ${Math.round(c.h_mm)} × ${Math.round(c.d_mm)}</td>
         <td class="num">${c.clearance_mm > 0 ? `${Math.round(c.clearance_mm)} mm` : "-"}</td>
-        <td class="num" style="color:${c.heat_w >= 45 ? "var(--err-red)" : c.heat_w >= 20 ? "var(--warn-amber)" : "var(--ink-primary)"}">${c.heat_w} W</td>
+        <td class="num" style="color:${c.heat_w >= 45 ? "var(--err-red)" : c.heat_w >= 20 ? "var(--warn-amber)" : "var(--ink-primary)"}">${esc(c.heat_w)} W</td>
       </tr>`
     )
     .join("");
@@ -81,9 +79,11 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
             <button id="btnModeStandard" class="sheet-tab ${!thermalMode ? "active" : ""}" type="button">${t("btnEmcMode")}</button>
             <button id="btnModeThermal" class="sheet-tab ${thermalMode ? "active" : ""}" type="button">${t("btnThermalMode")}</button>
             ${hasOverrides ? `<button id="btnResetLayout" class="btn btn-secondary btn-sm" type="button">${isKo ? "자동 배치 초기화" : "Auto-Reset Layout"}</button>` : ""}
-            <button id="btnLayZoomOut" class="btn btn-secondary btn-sm" type="button">−</button>
-            <button id="btnLayZoomReset" class="btn btn-secondary btn-sm mono" type="button">${Math.round(layoutZoom * 100)}%</button>
-            <button id="btnLayZoomIn" class="btn btn-secondary btn-sm" type="button">+</button>
+            <div class="zoom-group" title="${esc(t("zoomHint"))}">
+              <button id="btnLayZoomOut" class="btn btn-secondary btn-sm" type="button" aria-label="Zoom out">−</button>
+              <button id="btnLayZoomReset" class="btn btn-secondary btn-sm mono" type="button" aria-label="Reset zoom">${Math.round(layoutZoom * 100)}%</button>
+              <button id="btnLayZoomIn" class="btn btn-secondary btn-sm" type="button" aria-label="Zoom in">+</button>
+            </div>
             <a class="btn btn-secondary btn-sm" href="${api.exportUrl(project.id, "layout_svg", { thermal: thermalMode ? "true" : null })}">SVG</a>
             <a class="btn btn-secondary btn-sm" href="${api.exportUrl(project.id, "eplan_aml")}">EPLAN AML</a>
             <a class="btn btn-primary btn-sm" href="${api.exportUrl(project.id, "layout_dxf")}">1:1 DXF</a>
@@ -165,11 +165,29 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
   const svg = container.querySelector(".interactive-layout-svg");
   const inspector = container.querySelector("#layoutInspector");
 
+  const stage = container.querySelector("#layoutStage");
   const applyZoom = () => {
-    if (svg) svg.style.transform = `scale(${layoutZoom})`;
+    if (svg) {
+      svg.style.transform = "";
+      svg.style.width = `${layoutZoom * 100}%`;
+      svg.style.maxWidth = "none";
+    }
     container.querySelector("#btnLayZoomReset").textContent = `${Math.round(layoutZoom * 100)}%`;
   };
   applyZoom();
+  const setZoom = (z) => {
+    layoutZoom = Math.min(3.0, Math.max(0.5, +z.toFixed(2)));
+    applyZoom();
+  };
+  stage.addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setZoom(layoutZoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    },
+    { passive: false }
+  );
 
   container.querySelector("#btnModeStandard").addEventListener("click", () => {
     thermalMode = false;
@@ -179,18 +197,9 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
     thermalMode = true;
     renderLayoutView(container, design, onReloadDesign, showToast);
   });
-  container.querySelector("#btnLayZoomIn").addEventListener("click", () => {
-    layoutZoom = Math.min(2.0, +(layoutZoom + 0.15).toFixed(2));
-    applyZoom();
-  });
-  container.querySelector("#btnLayZoomOut").addEventListener("click", () => {
-    layoutZoom = Math.max(0.6, +(layoutZoom - 0.15).toFixed(2));
-    applyZoom();
-  });
-  container.querySelector("#btnLayZoomReset").addEventListener("click", () => {
-    layoutZoom = 1.0;
-    applyZoom();
-  });
+  container.querySelector("#btnLayZoomIn").addEventListener("click", () => setZoom(layoutZoom + 0.15));
+  container.querySelector("#btnLayZoomOut").addEventListener("click", () => setZoom(layoutZoom - 0.15));
+  container.querySelector("#btnLayZoomReset").addEventListener("click", () => setZoom(1.0));
 
   const btnReset = container.querySelector("#btnResetLayout");
   if (btnReset) {
@@ -271,9 +280,18 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
         const svgY = marginTop + (plateOffY + nextY) * scale;
         el.setAttribute("transform", `translate(${svgX.toFixed(1)},${svgY.toFixed(1)})`);
         inspector.innerHTML = `
-          <span><strong class="mono" style="color:var(--accent-blue)">${dragState.tag}</strong> → Moving to <strong class="mono">(${nextX}, ${nextY}) mm</strong></span>
-          <span class="tag-pill">Snap 10mm · Drop to Check Collisions &amp; Wire Length</span>
+          <span><strong class="mono" style="color:var(--accent-blue)">${esc(dragState.tag)}</strong> → <strong class="mono">(${nextX}, ${nextY}) mm</strong></span>
+          <span class="tag-pill">${isKo ? "10mm 스냅 · 놓으면 충돌·전선길이 재계산" : "Snap 10mm · Drop to check collisions &amp; wire length"}</span>
         `;
+      });
+
+      el.addEventListener("pointercancel", () => {
+        if (!dragState || dragState.el !== el) return;
+        const svgX = marginLeft + (plateOffX + dragState.origX) * scale;
+        const svgY = marginTop + (plateOffY + dragState.origY) * scale;
+        el.setAttribute("transform", `translate(${svgX.toFixed(1)},${svgY.toFixed(1)})`);
+        el.style.cursor = "grab";
+        dragState = null;
       });
 
       el.addEventListener("pointerup", async (evt) => {
@@ -289,7 +307,7 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
 
         if (!finished.moved) {
           inspector.innerHTML = `
-            <span><strong class="mono" style="color:var(--accent-blue)">${finished.tag}</strong> — ${finished.desc}</span>
+            <span><strong class="mono" style="color:var(--accent-blue)">${esc(finished.tag)}</strong> — ${esc(finished.desc)}</span>
             <span class="tag-pill">1:1 mm Synced</span>
           `;
           return;
@@ -303,11 +321,12 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
           showToast(
             errCount > 0
               ? (isKo ? `${finished.tag} 이동 완료 (충돌 ${errCount}건 감지!)` : `Moved ${finished.tag} (${errCount} collision warning!)`)
-              : (isKo ? `${finished.tag} → (${finished.curX}, ${finished.curY})mm 저장 · 전선 ${updated.panel_layout.total_panel_wire_m}m 재산출` : `Saved ${finished.tag} at (${finished.curX}, ${finished.curY})mm · Wire ${updated.panel_layout.total_panel_wire_m}m`)
+              : (isKo ? `${finished.tag} → (${finished.curX}, ${finished.curY})mm 저장 · 전선 ${updated.panel_layout.total_panel_wire_m}m 재산출` : `Saved ${finished.tag} at (${finished.curX}, ${finished.curY})mm · Wire ${updated.panel_layout.total_panel_wire_m}m`),
+            errCount > 0 ? "error" : "success"
           );
           await onReloadDesign(updated);
         } catch (err) {
-          showToast(err.message);
+          showToast(err.message, "error");
           await onReloadDesign();
         }
       });

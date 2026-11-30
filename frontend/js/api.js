@@ -1,5 +1,7 @@
 /** REST API client for PanelCraft AI backend (with JWT Auth & RBAC support) */
 
+import { getLang } from "./i18n.js";
+
 const TOKEN_KEY = "panelcraft_jwt";
 
 export function getAuthToken() {
@@ -19,25 +21,48 @@ export function setAuthToken(token) {
   }
 }
 
+export class ApiError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 async function request(url, options = {}) {
   const isFormData = options.body instanceof FormData;
   const token = getAuthToken();
   const headers = {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    "X-Lang": getLang(),
     ...(options.headers || {}),
   };
 
-  const res = await fetch(url, { ...options, headers });
+  let res;
+  try {
+    res = await fetch(url, { ...options, headers });
+  } catch {
+    throw new ApiError(
+      getLang() === "ko"
+        ? "네트워크 오류 — PanelCraft 백엔드가 실행 중인지 확인하세요."
+        : "Network error — check that the PanelCraft backend is running.",
+      0
+    );
+  }
   if (!res.ok) {
     let msg = await res.text();
     try {
       const parsed = JSON.parse(msg);
-      if (parsed.detail) msg = parsed.detail;
+      if (parsed.detail) {
+        msg = Array.isArray(parsed.detail)
+          ? parsed.detail.map((d) => `${(d.loc || []).slice(1).join(".")}: ${d.msg}`).join("; ")
+          : String(parsed.detail);
+      }
     } catch {
       // keep raw
     }
-    throw new Error(`(${res.status}) ${msg}`);
+    throw new ApiError(`(${res.status}) ${msg}`, res.status);
   }
   return res.json();
 }
@@ -91,9 +116,9 @@ export const api = {
   deleteCustomMacro: (macroId) =>
     request(`/api/macros/custom/${encodeURIComponent(macroId)}`, { method: "DELETE" }),
   exportEmaUrl: (projectId, macroFile = null) =>
-    macroFile
-      ? `/api/projects/${encodeURIComponent(projectId)}/export/eplan_ema?macro_file=${encodeURIComponent(macroFile)}`
-      : `/api/projects/${encodeURIComponent(projectId)}/export/eplan_ema`,
+    `/api/projects/${encodeURIComponent(projectId)}/export/eplan_ema?${new URLSearchParams(
+      macroFile ? { macro_file: macroFile, lang: getLang() } : { lang: getLang() }
+    )}`,
   applyMacro: (projectId, macroId) =>
     request(`/api/projects/${encodeURIComponent(projectId)}/macros/${encodeURIComponent(macroId)}`, {
       method: "POST",
@@ -141,7 +166,7 @@ export const api = {
         : `/api/catalog/custom/${encodeURIComponent(itemId)}`,
       { method: "DELETE" }
     ),
-  templateUrl: (kind) => `/api/templates/${encodeURIComponent(kind)}`,
+  templateUrl: (kind) => `/api/templates/${encodeURIComponent(kind)}?lang=${getLang()}`,
 
   // External / Local LLM Gateway & Copilot
   getLlmConfig: () => request("/api/llm/config"),
@@ -197,8 +222,8 @@ export const api = {
   exportUrl: (projectId, fmt, params = {}) => {
     const base = `/api/projects/${encodeURIComponent(projectId)}/export/${fmt}`;
     const qs = new URLSearchParams(
-      Object.entries(params).filter(([, v]) => v !== null && v !== undefined && v !== false)
+      Object.entries({ ...params, lang: getLang() }).filter(([, v]) => v !== null && v !== undefined && v !== false)
     ).toString();
-    return qs ? `${base}?${qs}` : base;
+    return `${base}?${qs}`;
   },
 };
