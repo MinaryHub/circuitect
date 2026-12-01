@@ -2,7 +2,7 @@
 
 import { api } from "./api.js";
 import { applyStaticTranslations, getLang, setLang, t } from "./i18n.js";
-import { captureViewState, esc, restoreViewState, withBusy } from "./util.js";
+import { captureViewState, confirmDialog, esc, restoreViewState, withBusy } from "./util.js";
 import { renderBomView } from "./components/bomView.js";
 import { renderIoPlcView } from "./components/ioPlcView.js";
 import { renderLayoutView } from "./components/layoutView.js";
@@ -238,6 +238,8 @@ function setActiveTab(tab, { focus = false } = {}) {
     if (on) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
     if (on && focus) b.focus();
+    // On phones the step bar scrolls horizontally — keep the active step visible.
+    if (on && b.parentElement.scrollWidth > b.parentElement.clientWidth) b.scrollIntoView({ block: "nearest", inline: "center" });
   });
   if (location.hash !== `#${tab}`) history.replaceState(null, "", `#${tab}`);
 }
@@ -349,6 +351,7 @@ async function refreshProjectList(selectId = null, preloadedDesign = null) {
 async function loadProject(projectId, preloadedDesign = null) {
   setSyncState(true);
   try {
+    if (editHistory.projectId !== projectId) resetHistory(projectId);
     state.activeProjectId = projectId;
     state.workingProject = null;
     safeStorage.set(LAST_PROJECT_KEY, projectId);
@@ -362,8 +365,53 @@ async function loadProject(projectId, preloadedDesign = null) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Undo / Redo (U5): snapshots of the project before each change, per project.
+// Covers inline edits, adds/removes, vendor/PLC switches and server-side changes
+// that return a new design (macro insert, imports, layout moves, restores).
+// ---------------------------------------------------------------------------
+
+const HISTORY_LIMIT = 50;
+const editHistory = { projectId: null, undo: [], redo: [] };
+
+function resetHistory(projectId) {
+  editHistory.projectId = projectId;
+  editHistory.undo = [];
+  editHistory.redo = [];
+  updateHistoryButtons();
+}
+
+function pushHistory(previousProject) {
+  if (!previousProject || previousProject.id !== editHistory.projectId) return;
+  editHistory.undo.push(structuredClone(previousProject));
+  if (editHistory.undo.length > HISTORY_LIMIT) editHistory.undo.shift();
+  editHistory.redo = [];
+  updateHistoryButtons();
+}
+
+function updateHistoryButtons() {
+  const u = document.getElementById("btnUndo");
+  const r = document.getElementById("btnRedo");
+  if (u) u.disabled = editHistory.undo.length === 0;
+  if (r) r.disabled = editHistory.redo.length === 0;
+}
+
+function stepHistory(direction) {
+  if (!state.design) return;
+  const from = direction < 0 ? editHistory.undo : editHistory.redo;
+  const to = direction < 0 ? editHistory.redo : editHistory.undo;
+  const target = from.pop();
+  if (!target) return;
+  to.push(structuredClone(state.workingProject || state.design.project));
+  updateHistoryButtons();
+  handleUpdateProject(target, { recordHistory: false, silent: true }).then(() =>
+    showToast(direction < 0 ? t("toastUndone") : t("toastRedone"))
+  );
+}
+
 async function handleReloadDesign(precomputedDesign = null) {
   if (precomputedDesign) {
+    if (state.design && precomputedDesign.project?.id === state.design.project.id) pushHistory(state.design.project);
     state.design = precomputedDesign;
     state.workingProject = null;
     await renderActiveView();
@@ -390,9 +438,10 @@ async function handleReloadDesign(precomputedDesign = null) {
 let saveChain = Promise.resolve();
 let saveSeq = 0;
 
-function handleUpdateProject(update, { silent = false } = {}) {
+function handleUpdateProject(update, { silent = false, recordHistory = true } = {}) {
   if (!state.design) return Promise.resolve();
   const base = state.workingProject || state.design.project;
+  if (recordHistory) pushHistory(base);
   let next;
   if (typeof update === "function") {
     next = structuredClone(base);
@@ -461,6 +510,16 @@ elTenantSelect.addEventListener("change", async () => {
 });
 
 elProjectSelect.addEventListener("change", () => loadProject(elProjectSelect.value));
+$("btnUndo").addEventListener("click", () => stepHistory(-1));
+$("btnRedo").addEventListener("click", () => stepHistory(1));
+
+// Warn before leaving while an edit is still being saved.
+window.addEventListener("beforeunload", (e) => {
+  if (state.workingProject || syncDepth > 0) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
 
 elQuickVendor.addEventListener("change", () => {
   const v = elQuickVendor.value;
@@ -588,6 +647,16 @@ document.addEventListener("keydown", (e) => {
     closeAllMenus();
     return;
   }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyZ" || e.code === "KeyY")) {
+    const el = document.activeElement;
+    const typing = el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && el.type !== "checkbox";
+    const modalOpen = [...document.querySelectorAll(".modal-backdrop")].some((m) => !m.hidden);
+    if (!typing && !modalOpen) {
+      e.preventDefault();
+      stepHistory(e.code === "KeyY" || e.shiftKey ? 1 : -1);
+      return;
+    }
+  }
   if (e.altKey && !e.ctrlKey && !e.metaKey) {
     const m = /^Digit([1-7])$/.exec(e.code);
     if (m) {
@@ -596,6 +665,99 @@ document.addEventListener("keydown", (e) => {
     } else if (e.code === "KeyL") {
       e.preventDefault();
       changeLang(getLang() === "en" ? "ko" : "en");
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Project Manager (U6): search, open, duplicate, delete
+// ---------------------------------------------------------------------------
+
+const projectsModal = $("projectsModal");
+const elProjectsBody = $("projectsBody");
+const elProjectsSearch = $("projectsSearch");
+
+function paintProjects() {
+  const q = elProjectsSearch.value.trim().toLowerCase();
+  const rows = state.projects.filter(
+    (p) => !q || [p.name, p.client, p.id].some((v) => String(v || "").toLowerCase().includes(q))
+  );
+  elProjectsBody.innerHTML = rows.length
+    ? rows
+        .map((p) => {
+          const current = p.id === state.activeProjectId;
+          return `<tr class="${current ? "row-current" : ""}">
+            <td><strong>${esc(p.name)}</strong><div class="muted mono">${esc(p.id)}${current ? ` · ${esc(t("projectsCurrent"))}` : ""}</div></td>
+            <td>${esc(p.client || "-")}</td>
+            <td class="num">${p.loads.length}</td>
+            <td class="row-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-proj-open="${esc(p.id)}" ${current ? "disabled" : ""}>${esc(t("projectsOpen"))}</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-proj-dup="${esc(p.id)}">${esc(t("projectsDuplicate"))}</button>
+              <button type="button" class="btn-icon btn-row-delete" data-proj-del="${esc(p.id)}" aria-label="${esc(t("btnDelete"))} ${esc(p.name)}" title="${esc(t("btnDelete"))}">✕</button>
+            </td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="4" class="empty-cell">${esc(t("projectsEmpty"))}</td></tr>`;
+}
+
+$("btnManageProjects").addEventListener("click", (e) => {
+  e.preventDefault();
+  elProjectsSearch.value = "";
+  paintProjects();
+  openModal(projectsModal, "#projectsSearch");
+});
+elProjectsSearch.addEventListener("input", paintProjects);
+$("btnProjectsNew").addEventListener("click", () => {
+  closeModal(projectsModal);
+  openModal(copilotModal, "#copilotPrompt");
+});
+
+function uniqueProjectId(baseId) {
+  const ids = new Set(state.projects.map((p) => p.id));
+  for (let n = 2; n < 1000; n++) {
+    const candidate = `${baseId}-C${n}`;
+    if (!ids.has(candidate)) return candidate;
+  }
+  return `${baseId}-${Date.now().toString(36).toUpperCase()}`;
+}
+
+elProjectsBody.addEventListener("click", async (e) => {
+  const openBtn = e.target.closest("[data-proj-open]");
+  const dupBtn = e.target.closest("[data-proj-dup]");
+  const delBtn = e.target.closest("[data-proj-del]");
+  if (openBtn) {
+    closeModal(projectsModal);
+    elProjectSelect.value = openBtn.dataset.projOpen;
+    await loadProject(openBtn.dataset.projOpen);
+  } else if (dupBtn) {
+    await withBusy(dupBtn, async () => {
+      const src = state.projects.find((p) => p.id === dupBtn.dataset.projDup);
+      if (!src) return;
+      const copy = structuredClone(src);
+      copy.id = uniqueProjectId(src.id);
+      copy.name = `${src.name} ${t("copySuffix")}`;
+      try {
+        const saved = await api.saveProject(copy);
+        await refreshProjectList(state.activeProjectId);
+        paintProjects();
+        showToast(t("toastDuplicated", { name: saved.project.name }), "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  } else if (delBtn) {
+    const p = state.projects.find((x) => x.id === delBtn.dataset.projDel);
+    if (!p) return;
+    if (!(await confirmDialog(t("confirmDeleteProject", { name: p.name, id: p.id }), { okLabel: t("btnDelete"), danger: true }))) return;
+    try {
+      await api.deleteProject(p.id);
+      if (p.id === state.activeProjectId) state.activeProjectId = null;
+      await refreshProjectList(state.activeProjectId);
+      paintProjects();
+      showToast(t("toastDeleted", { name: p.name }), "success");
+    } catch (err) {
+      showToast(err.message, "error");
     }
   }
 });

@@ -40,6 +40,7 @@
           <label class="selector-group selector-project" for="projectSelect">
             <span class="selector-label" data-i18n="project">Project</span>
             <select id="projectSelect" class="select-compact"></select>
+            <button id="btnManageProjects" class="selector-add" type="button" data-i18n-title="manageProjectsTitle" title="Manage projects" aria-label="Manage projects">☰</button>
           </label>
         </div>
       </div>
@@ -69,6 +70,11 @@
             <option value="Beckhoff">Beckhoff TwinCAT</option>
           </select>
         </label>
+
+        <div class="history-group" role="group" aria-label="Undo / Redo">
+          <button id="btnUndo" class="btn btn-secondary btn-sm btn-iconic" type="button" data-i18n-title="undoTitle" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
+          <button id="btnRedo" class="btn btn-secondary btn-sm btn-iconic" type="button" data-i18n-title="redoTitle" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>↷</button>
+        </div>
 
         <button id="btnOpenCopilot" class="btn btn-primary btn-sm" type="button">
           <span aria-hidden="true">✦</span> <span class="label-long" data-i18n="aiDraftBtn">AI Spec · RFP Draft</span><span class="label-short" data-i18n="aiDraftShort">AI Draft</span>
@@ -130,7 +136,7 @@
             <a id="lnkGhDiscuss" href="#" target="_blank" rel="noopener" role="menuitem" data-i18n="ghDiscussions">Community Q&amp;A (GitHub Discussions)</a>
             <a id="lnkGhReleases" href="#" target="_blank" rel="noopener" role="menuitem" data-i18n="ghReleases">Releases &amp; Installers</a>
             <div class="menu-sep" role="separator"></div>
-            <div class="menu-hint" data-i18n="shortcutHint">Shortcuts: Alt+1–7 steps · Alt+L language · Esc close</div>
+            <div class="menu-hint" data-i18n="shortcutHint">Shortcuts: Alt+1–7 steps · Ctrl+Z / Ctrl+Shift+Z undo/redo · Alt+L language · Esc close</div>
           </div>
         </div>
 
@@ -398,6 +404,38 @@
       <div class="modal-footer">
         <button class="btn btn-secondary" type="button" data-close-modal data-i18n="btnCancel">Cancel</button>
         <button id="btnSaveTenant" class="btn btn-primary" type="button" data-i18n="btnCreateOrg">Create Organization</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Project Manager (search / open / duplicate / delete) -->
+  <div class="modal-backdrop" id="projectsModal" hidden role="dialog" aria-modal="true" aria-labelledby="projectsModalTitle">
+    <div class="modal-panel" style="max-width:760px">
+      <div class="modal-header">
+        <div>
+          <h2 id="projectsModalTitle" data-i18n="projectsTitle">Projects</h2>
+          <p class="modal-sub" data-i18n="projectsSub">Search, open, duplicate or delete projects in this organization.</p>
+        </div>
+        <button class="btn-icon" type="button" data-close-modal aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="projectsSearch" class="input" type="search" data-i18n-ph="projectsSearchPh" placeholder="Search by name, client or ID…" />
+        <div class="table-wrap sticky-head" style="max-height:52vh;overflow-y:auto">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="lblProjectName">Project Name</th>
+                <th data-i18n="lblClient">Client / Line</th>
+                <th class="num" data-i18n="projectsLoads">Loads</th>
+                <th><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody id="projectsBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnProjectsNew" class="btn btn-primary" type="button"><span aria-hidden="true">✦</span> <span data-i18n="aiDraftBtn">AI Spec · RFP Draft</span></button>
       </div>
     </div>
   </div>

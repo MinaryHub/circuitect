@@ -5,6 +5,7 @@ import { getLang, t } from "../i18n.js";
 import { esc, getDrawingSvg, won } from "../util.js";
 
 let thermalMode = false;
+let keyboardFocusTag = null;
 let layoutZoom = 1.0;
 
 
@@ -235,8 +236,62 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
       return ctm ? pt.matrixTransform(ctm.inverse()) : { x: 0, y: 0 };
     };
 
+    const commitMove = async (tag, x, y) => {
+      try {
+        const updated = await api.saveLayoutPositions(project.id, { [tag]: { x_mm: x, y_mm: y } });
+        const errCount = (updated.panel_layout.layout_issues || []).filter((i) => i.severity === "ERROR").length;
+        showToast(
+          errCount > 0
+            ? (isKo ? `${tag} 이동 완료 (충돌 ${errCount}건 감지!)` : `Moved ${tag} (${errCount} collision warning!)`)
+            : (isKo ? `${tag} → (${x}, ${y})mm 저장 · 전선 ${updated.panel_layout.total_panel_wire_m}m 재산출` : `Saved ${tag} at (${x}, ${y})mm · Wire ${updated.panel_layout.total_panel_wire_m}m`),
+          errCount > 0 ? "error" : "success"
+        );
+        await onReloadDesign(updated);
+      } catch (err) {
+        showToast(err.message, "error");
+        await onReloadDesign();
+      }
+    };
+
+    const placeAt = (el, x, y) => {
+      const svgX = marginLeft + (plateOffX + x) * scale;
+      const svgY = marginTop + (plateOffY + y) * scale;
+      el.setAttribute("transform", `translate(${svgX.toFixed(1)},${svgY.toFixed(1)})`);
+    };
+
     svg.querySelectorAll(".layout-comp").forEach((el) => {
       el.style.cursor = "grab";
+
+      // --- Keyboard: Tab to a part, arrows move 10 mm (Shift = 50 mm), saved after a short pause ---
+      const tag = el.getAttribute("data-device") || "";
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", `${tag} — ${el.getAttribute("data-desc") || ""}. ${isKo ? "방향키로 10mm, Shift+방향키로 50mm 이동" : "Arrow keys move 10 mm, Shift+arrows 50 mm"}`);
+      let keyTimer = null;
+      el.addEventListener("focus", () => {
+        inspector.innerHTML = `
+          <span><strong class="mono" style="color:var(--accent-blue)">${esc(tag)}</strong> — ${esc(el.getAttribute("data-desc") || "")}</span>
+          <span class="tag-pill">${isKo ? "방향키 이동 · Shift = 50mm" : "Arrows move · Shift = 50 mm"}</span>`;
+      });
+      el.addEventListener("keydown", (e) => {
+        const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        const step = e.shiftKey ? 50 : 10;
+        const wMm = parseFloat(el.dataset.wMm || "80");
+        const hMm = parseFloat(el.dataset.hMm || "80");
+        const x = Math.max(0, Math.min(plateW - wMm + 40, parseFloat(el.dataset.xMm || "0") + d[0] * step));
+        const y = Math.max(0, Math.min(plateH - hMm + 40, parseFloat(el.dataset.yMm || "0") + d[1] * step));
+        el.dataset.xMm = String(x);
+        el.dataset.yMm = String(y);
+        placeAt(el, x, y);
+        inspector.innerHTML = `
+          <span><strong class="mono" style="color:var(--accent-blue)">${esc(tag)}</strong> → <strong class="mono">(${x}, ${y}) mm</strong></span>
+          <span class="tag-pill">${isKo ? "잠시 후 자동 저장" : "Saves after a short pause"}</span>`;
+        keyboardFocusTag = tag;
+        clearTimeout(keyTimer);
+        keyTimer = setTimeout(() => commitMove(tag, x, y), 600);
+      });
 
       el.addEventListener("pointerdown", (evt) => {
         if (evt.button !== 0) return;
@@ -314,22 +369,7 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
           return;
         }
 
-        try {
-          const updated = await api.saveLayoutPositions(project.id, {
-            [finished.tag]: { x_mm: finished.curX, y_mm: finished.curY },
-          });
-          const errCount = (updated.panel_layout.layout_issues || []).filter((i) => i.severity === "ERROR").length;
-          showToast(
-            errCount > 0
-              ? (isKo ? `${finished.tag} 이동 완료 (충돌 ${errCount}건 감지!)` : `Moved ${finished.tag} (${errCount} collision warning!)`)
-              : (isKo ? `${finished.tag} → (${finished.curX}, ${finished.curY})mm 저장 · 전선 ${updated.panel_layout.total_panel_wire_m}m 재산출` : `Saved ${finished.tag} at (${finished.curX}, ${finished.curY})mm · Wire ${updated.panel_layout.total_panel_wire_m}m`),
-            errCount > 0 ? "error" : "success"
-          );
-          await onReloadDesign(updated);
-        } catch (err) {
-          showToast(err.message, "error");
-          await onReloadDesign();
-        }
+        await commitMove(finished.tag, finished.curX, finished.curY);
       });
     });
   };
@@ -342,6 +382,12 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
     svg = stage.querySelector(".interactive-layout-svg");
     applyZoom();
     if (svg) bindSvg();
+    // Keep keyboard focus on the part being moved across the post-save re-render.
+    if (keyboardFocusTag) {
+      const again = stage.querySelector(`.layout-comp[data-device="${CSS.escape(keyboardFocusTag)}"]`);
+      keyboardFocusTag = null;
+      again?.focus({ preventScroll: true });
+    }
   };
   if (embeddedSvg) showSvg(embeddedSvg);
   else

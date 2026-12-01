@@ -641,9 +641,12 @@ def api_reset_layout_positions(project_id: str) -> ComputedDesign:
 
 @app.delete("/api/projects/{project_id}")
 def api_delete_project(project_id: str) -> dict[str, bool]:
+    prj = get_project(project_id)
     ok = delete_project(project_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Project not found.")
+    if prj:
+        record_audit_log(prj.tenant_id, prj.id, "PROJECT_DELETED", f"Deleted '{prj.name}' ({len(prj.loads)} loads)", actor=local_actor())
     return {"deleted": True}
 
 

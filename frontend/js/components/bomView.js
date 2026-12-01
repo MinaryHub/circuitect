@@ -5,6 +5,9 @@ import { getLang, t } from "../i18n.js";
 import { esc, won } from "../util.js";
 
 
+// Search text and sort order survive re-renders (edits, vendor switch, language).
+const bomState = { query: "", sortKey: "line_no", dir: 1 };
+
 export function renderBomView(container, design) {
   const { project, power_summary: s, load_calculations: calcs, bom, bom_total_krw } = design;
   const smpsPct = Math.round((s.total_dc24v_current_a / Math.max(s.smps_capacity_a, 0.1)) * 100);
@@ -63,9 +66,7 @@ export function renderBomView(container, design) {
     )
     .join("");
 
-  const bomRows = bom
-    .map(
-      (b) => `
+  const bomRow = (b) => `
       <tr>
         <td class="num">${esc(b.line_no)}</td>
         <td><strong>${esc(b.category)}</strong></td>
@@ -80,9 +81,19 @@ export function renderBomView(container, design) {
         <td class="num">${won(b.unit_price_krw)}</td>
         <td class="num">${won(b.total_price_krw)}</td>
         <td class="num">${esc(b.lead_time_days)}${isKo ? "일" : "d"}</td>
-      </tr>`
-    )
-    .join("");
+      </tr>`;
+  const BOM_COLS = [
+    ["line_no", "#", "num"],
+    ["category", isKo ? "품목 분류" : "Category", ""],
+    ["iec_tags", isKo ? "IEC 태그" : "IEC Tags", ""],
+    ["manufacturer", isKo ? "제조사" : "Manufacturer", ""],
+    ["part_number", isKo ? "파트넘버" : "Part Number", ""],
+    ["spec", isKo ? "규격 / 사양" : "Specification", ""],
+    ["quantity", isKo ? "수량" : "Qty", "num"],
+    ["unit_price_krw", isKo ? "단가" : "Unit Price", "num"],
+    ["total_price_krw", isKo ? "합계" : "Total", "num"],
+    ["lead_time_days", isKo ? "납기" : "Lead", "num"],
+  ];
 
   container.innerHTML = `
     <div class="stack-gap">
@@ -173,30 +184,21 @@ export function renderBomView(container, design) {
             <a class="btn btn-primary btn-sm" href="${api.exportUrl(project.id, "package_zip")}">${isKo ? "전체 패키지 ZIP" : "Full Package ZIP"}</a>
           </div>
         </div>
-        <div class="table-wrap">
+        <div class="loads-toolbar">
+          <input id="bomSearch" class="input" type="search" value="${esc(bomState.query)}" placeholder="${isKo ? "품목·태그·파트넘버·제조사 검색…" : "Search category, tag, part number, maker…"}" aria-label="${isKo ? "BOM 검색" : "Search BOM"}" />
+          <span id="bomCount" class="muted mono"></span>
+        </div>
+        <div class="table-wrap" data-keep-scroll="bom">
           <table class="data-table">
             <thead>
               <tr>
-                <th class="num">#</th>
-                <th>${isKo ? "품목 분류" : "Category"}</th>
-                <th>${isKo ? "IEC 태그" : "IEC Tags"}</th>
-                <th>${isKo ? "제조사" : "Manufacturer"}</th>
-                <th>${isKo ? "파트넘버" : "Part Number"}</th>
-                <th>${isKo ? "규격 / 사양" : "Specification"}</th>
-                <th class="num">${isKo ? "수량" : "Qty"}</th>
-                <th class="num">${isKo ? "단가" : "Unit Price"}</th>
-                <th class="num">${isKo ? "합계" : "Total"}</th>
-                <th class="num">${isKo ? "납기" : "Lead"}</th>
+                ${BOM_COLS.map(
+                  ([key, label, cls]) =>
+                    `<th class="${cls}" aria-sort="${bomState.sortKey === key ? (bomState.dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="th-sort" data-sort="${key}">${esc(label)}<span class="sort-ind" aria-hidden="true">${bomState.sortKey === key ? (bomState.dir > 0 ? "▲" : "▼") : "↕"}</span></button></th>`
+                ).join("")}
               </tr>
             </thead>
-            <tbody>
-              ${bomRows}
-              <tr class="total-row">
-                <td colspan="8" style="text-align:right">${t("bomTotalLabel")}</td>
-                <td class="num" style="color:var(--accent-blue);font-size:15px">${won(bom_total_krw)}</td>
-                <td></td>
-              </tr>
-            </tbody>
+            <tbody id="bomBody"></tbody>
           </table>
         </div>
       </div>
@@ -230,4 +232,51 @@ export function renderBomView(container, design) {
       </div>
     </div>
   `;
+
+  // --- BOM search & sort (client-side; no recalculation needed) ---
+  const tbodyBom = container.querySelector("#bomBody");
+  const countEl = container.querySelector("#bomCount");
+  const valueOf = (b, key) => (key === "iec_tags" ? b.iec_tags.join(", ") : b[key]);
+  const paintBom = () => {
+    const q = bomState.query.trim().toLowerCase();
+    let rows = q
+      ? bom.filter((b) =>
+          [b.category, b.iec_tags.join(" "), b.manufacturer, b.part_number, b.spec].some((v) => String(v).toLowerCase().includes(q))
+        )
+      : [...bom];
+    const { sortKey, dir } = bomState;
+    rows.sort((a, b) => {
+      const va = valueOf(a, sortKey);
+      const vb = valueOf(b, sortKey);
+      const c = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb), undefined, { numeric: true });
+      return c * dir;
+    });
+    const subtotal = rows.reduce((acc, b) => acc + (Number(b.total_price_krw) || 0), 0);
+    const filtered = rows.length !== bom.length;
+    tbodyBom.innerHTML =
+      (rows.length ? rows.map(bomRow).join("") : `<tr><td colspan="10" class="empty-cell">${isKo ? "검색 결과가 없습니다." : "No matching items."}</td></tr>`) +
+      (filtered
+        ? `<tr class="total-row"><td colspan="8" style="text-align:right">${isKo ? "검색 결과 소계" : "Filtered subtotal"}</td><td class="num">${won(subtotal)}</td><td></td></tr>`
+        : "") +
+      `<tr class="total-row"><td colspan="8" style="text-align:right">${esc(t("bomTotalLabel"))}</td><td class="num" style="color:var(--accent-blue);font-size:15px">${won(bom_total_krw)}</td><td></td></tr>`;
+    countEl.textContent = filtered ? `${rows.length} / ${bom.length}` : `${bom.length} ${t("kpiItems")}`;
+  };
+  paintBom();
+  let bomTimer = null;
+  container.querySelector("#bomSearch").addEventListener("input", (e) => {
+    clearTimeout(bomTimer);
+    bomTimer = setTimeout(() => {
+      bomState.query = e.target.value;
+      paintBom();
+    }, 120);
+  });
+  container.querySelectorAll("[data-sort]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.sort;
+      bomState.dir = bomState.sortKey === key ? -bomState.dir : 1;
+      bomState.sortKey = key;
+      renderBomView(container, design);
+      container.querySelector(`[data-sort="${key}"]`)?.focus();
+    })
+  );
 }

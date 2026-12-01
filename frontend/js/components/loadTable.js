@@ -300,6 +300,22 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
               </select>
             </div>
             <div class="field-group">
+              <label class="field-label" for="selVendor">${esc(t("vendor"))}</label>
+              <select id="selVendor" class="input">
+                ${[...document.querySelectorAll("#quickVendorSelect option")]
+                  .map((o) => `<option value="${esc(o.value)}" ${project.settings.preferred_vendor === o.value ? "selected" : ""}>${esc(o.textContent)}</option>`)
+                  .join("")}
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="selPlc">${esc(t("plc"))}</label>
+              <select id="selPlc" class="input">
+                ${[...document.querySelectorAll("#quickPlcSelect option")]
+                  .map((o) => `<option value="${esc(o.value)}" ${project.settings.plc_vendor === o.value ? "selected" : ""}>${esc(o.textContent)}</option>`)
+                  .join("")}
+              </select>
+            </div>
+            <div class="field-group">
               <label class="field-label" for="inpAmbient">${esc(t("lblAmbient"))}</label>
               <input id="inpAmbient" class="input mono" type="number" min="15" max="50" value="${esc(project.settings.ambient_temp_c)}" />
             </div>
@@ -522,6 +538,8 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
       supply_impedance_pct: clamp(val("#inpTxZ"), 2, 12, 4.5),
       feeder_length_m: clamp(val("#inpFeederM"), 1, 500, 25),
       enclosure_install_type: val("#selInstallType"),
+      preferred_vendor: val("#selVendor"),
+      plc_vendor: val("#selPlc"),
     };
     onUpdateProject((p) => {
       if (name) p.name = name;
@@ -530,7 +548,7 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
     });
   };
 
-  ["#inpProjName", "#inpClient", "#selStandard", "#selPowerSys", "#inpAmbient", "#inpSpare", "#inpTxKva", "#inpTxZ", "#inpFeederM", "#selInstallType"].forEach((sel) => {
+  ["#inpProjName", "#inpClient", "#selStandard", "#selPowerSys", "#inpAmbient", "#inpSpare", "#inpTxKva", "#inpTxZ", "#inpFeederM", "#selInstallType", "#selVendor", "#selPlc"].forEach((sel) => {
     container.querySelector(sel).addEventListener("change", commitSettings);
   });
 
