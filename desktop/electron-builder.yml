@@ -19,8 +19,8 @@ extraResources:
 
 publish:
   - provider: github
-    owner: knoxxr
-    repo: panelcraft-ai
+    owner: MinaryHub
+    repo: circuitect
 
 win:
   icon: build/icon.ico

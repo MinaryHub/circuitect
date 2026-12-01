@@ -435,7 +435,7 @@ class ImportCatalogResponse(BaseModel):
 
 
 class UpdateConfig(BaseModel):
-    github_repo: str = "knoxxr/panelcraft-ai"
+    github_repo: str = "MinaryHub/circuitect"
     channel: Literal["stable", "beta"] = "stable"
     auto_check_on_startup: bool = True
 

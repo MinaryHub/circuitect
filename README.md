@@ -34,7 +34,7 @@ Circuitect exposes its full electrical control-panel SSOT engine via **MCP (`202
     "circuitect": {
       "command": "python3",
       "args": ["-m", "backend.mcp_server"],
-      "cwd": "/path/to/panelcraft-ai"
+      "cwd": "/path/to/circuitect"
     }
   }
 }

@@ -486,13 +486,21 @@ def save_llm_config(cfg: LlmConfig, db_path: Path = DB_PATH) -> LlmConfig:
     return cfg
 
 
+DEFAULT_GITHUB_REPO = "MinaryHub/circuitect"
+LEGACY_GITHUB_REPOS = {"knoxxr/panelcraft-ai", "minaryhub/panelcraft-ai", "panelcraft-ai/panelcraft-ai"}
+
+
 def get_update_config(db_path: Path = DB_PATH) -> UpdateConfig:
     with _connect(db_path) as conn:
         row = conn.execute("SELECT value_json FROM app_settings WHERE key = 'update_config'").fetchone()
     if row:
-        return UpdateConfig.model_validate_json(row["value_json"])
+        cfg = UpdateConfig.model_validate_json(row["value_json"])
+        # Saved before the repository rename → follow it to the new home.
+        if cfg.github_repo.strip().strip("/").lower() in LEGACY_GITHUB_REPOS:
+            cfg.github_repo = DEFAULT_GITHUB_REPO
+        return cfg
     return UpdateConfig(
-        github_repo=env("GITHUB_REPO", "knoxxr/panelcraft-ai"),
+        github_repo=env("GITHUB_REPO", DEFAULT_GITHUB_REPO),
     )
 
 

@@ -40,5 +40,18 @@ class TestRenameCompat(unittest.TestCase):
         self.assertIn("text", res)
 
 
+    def test_saved_update_config_follows_repo_rename(self):
+        from backend.models import UpdateConfig
+        from backend.storage import get_update_config, init_db, save_update_config
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "u.db"
+            init_db(db)
+            save_update_config(UpdateConfig(github_repo="knoxxr/panelcraft-ai"), db)
+            self.assertEqual(get_update_config(db).github_repo, "MinaryHub/circuitect")
+            save_update_config(UpdateConfig(github_repo="acme/fork"), db)
+            self.assertEqual(get_update_config(db).github_repo, "acme/fork")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -868,7 +868,7 @@ def get_mcp_server_metadata(base_url: str = "http://localhost:8000") -> dict[str
                     "circuitect": {
                         "command": "python3",
                         "args": ["-m", "backend.mcp_server"],
-                        "cwd": "/path/to/panelcraft-ai",
+                        "cwd": "/path/to/circuitect",
                     }
                 }
             },

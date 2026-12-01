@@ -848,7 +848,7 @@ $("btnBannerDismiss").addEventListener("click", () => ($("updateBanner").hidden 
 
 function readUpdateForm() {
   return {
-    github_repo: inpUpdRepo.value.trim() || "panelcraft-ai/panelcraft-ai",
+    github_repo: inpUpdRepo.value.trim() || "MinaryHub/circuitect",
     channel: selUpdChannel.value,
     auto_check_on_startup: chkUpdAuto.checked,
   };
