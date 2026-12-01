@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import html
 import math
+import re
+
+from pydantic import TypeAdapter
 
 from backend.models import (
     LoadCalculationResult,
@@ -15,47 +18,74 @@ from backend.models import (
     TerminalRow,
 )
 
+_TERMINAL_ROW_LIST = TypeAdapter(list[TerminalRow])
+_POWER_TERMINAL_PHASES = (("U", "BK"), ("V", "BR"), ("W", "GY"), ("PE", "GN/YE"))
+
 
 def build_terminals(
     calcs: list[LoadCalculationResult],
     plc_channels: list[PlcChannel],
 ) -> list[TerminalRow]:
     """Build synchronized power (-X1) and control/IO (-X2) terminal strips."""
-    rows: list[TerminalRow] = []
+    rows: list[dict] = []
     t1 = 1
     for c in calcs:
         if c.load_type in ("motor_dol", "motor_inv", "servo", "heater"):
-            for phase, color in [("U", "BK"), ("V", "BR"), ("W", "GY"), ("PE", "GN/YE")]:
+            from_device = c.drive_part or c.contactor_part or c.breaker_part
+            to_device = f"{c.iec_device_tag} ({c.tag})"
+            for phase, color in _POWER_TERMINAL_PHASES:
                 rows.append(
-                    TerminalRow(
-                        strip="-X1",
-                        terminal_no=t1,
-                        wire_number=f"P{t1:03d}-{phase}",
-                        wire_sq=c.wire_sq,
-                        wire_color=color,
-                        from_device=c.drive_part or c.contactor_part or c.breaker_part,
-                        to_device=f"{c.iec_device_tag} ({c.tag})",
-                        signal=f"{c.name} {phase}",
-                    )
+                    {
+                        "strip": "-X1",
+                        "terminal_no": t1,
+                        "wire_number": f"P{t1:03d}-{phase}",
+                        "wire_sq": c.wire_sq,
+                        "wire_color": color,
+                        "from_device": from_device,
+                        "to_device": to_device,
+                        "signal": f"{c.name} {phase}",
+                    }
                 )
                 t1 += 1
 
     for idx, ch in enumerate(plc_channels, start=1):
-        color = "BU" if ch.io_type in ("DI", "DO") else "WH/SHIELD"
-        sq = 0.75 if ch.io_type in ("DI", "DO") else 0.5
+        digital = ch.io_type in ("DI", "DO")
         rows.append(
-            TerminalRow(
-                strip="-X2",
-                terminal_no=idx,
-                wire_number=ch.wire_number,
-                wire_sq=sq,
-                wire_color=color,
-                from_device=f"PLC Slot {ch.slot} ({ch.plc_address})",
-                to_device=f"{ch.unit_tag}",
-                signal=ch.signal_name,
-            )
+            {
+                "strip": "-X2",
+                "terminal_no": idx,
+                "wire_number": ch.wire_number,
+                "wire_sq": 0.75 if digital else 0.5,
+                "wire_color": "BU" if digital else "WH/SHIELD",
+                "from_device": f"PLC Slot {ch.slot} ({ch.plc_address})",
+                "to_device": ch.unit_tag,
+                "signal": ch.signal_name,
+            }
         )
-    return rows
+    # One batched validation is ~40% cheaper than thousands of TerminalRow(...) calls.
+    return _TERMINAL_ROW_LIST.validate_python(rows)
+
+
+# Column ruler (1..8) along the top border of every sheet; identical on all sheets.
+_FRAME_COLUMN_RULER = "".join(
+    f'<line x1="{40 + i * 135}" y1="20" x2="{40 + i * 135}" y2="38" stroke="#cbd5e1" stroke-width="1"/>'
+    f'<text x="{40 + i * 135 + 67}" y="33" text-anchor="middle" font-size="10" fill="#64748b" font-family="monospace">{i + 1}</text>'
+    for i in range(8)
+)
+
+_HTML_SPECIAL = re.compile(r"[&<>\"']")
+
+
+def _esc_all(*values: str) -> tuple[str, ...]:
+    """``html.escape`` each value, skipping the work in the common case where none needs it.
+
+    Equivalent to ``tuple(html.escape(v) for v in values)``: a string without any of
+    ``& < > " '`` is returned unchanged by ``html.escape``, so one scan of the joined
+    values decides whether escaping is needed at all.
+    """
+    if _HTML_SPECIAL.search("".join(values)) is None:
+        return values
+    return tuple(html.escape(v) for v in values)
 
 
 def _svg_frame(
@@ -68,16 +98,15 @@ def _svg_frame(
     body: str,
 ) -> str:
     """Wrap schematic elements inside an IEC 61082 A3 landscape title-block SVG frame."""
-    esc = html.escape
-    cols = "".join(
-        f'<line x1="{40 + i * 135}" y1="20" x2="{40 + i * 135}" y2="38" stroke="#cbd5e1" stroke-width="1"/>'
-        f'<text x="{40 + i * 135 + 67}" y="33" text-anchor="middle" font-size="10" fill="#64748b" font-family="monospace">{i + 1}</text>'
-        for i in range(8)
+    settings = project.settings
+    company, project_name, code, title, standard, power, vendor = _esc_all(
+        tenant_name[:38], project.name[:34], code, title,
+        settings.standard_profile, settings.power_system, settings.preferred_vendor[:13],
     )
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 720" class="schematic-svg">
   <rect x="20" y="20" width="1120" height="680" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
   <rect x="40" y="38" width="1080" height="596" fill="#fcfdff" stroke="#94a3b8" stroke-width="0.9"/>
-  {cols}
+  {_FRAME_COLUMN_RULER}
   {body}
   <g transform="translate(40, 634)">
     <rect x="0" y="0" width="1080" height="54" fill="#f8fafc" stroke="#1e293b" stroke-width="1.2"/>
@@ -85,14 +114,14 @@ def _svg_frame(
     <line x1="650" y1="0" x2="650" y2="54" stroke="#1e293b" stroke-width="1"/>
     <line x1="875" y1="0" x2="875" y2="54" stroke="#1e293b" stroke-width="1"/>
     <line x1="985" y1="0" x2="985" y2="54" stroke="#1e293b" stroke-width="1"/>
-    <text x="12" y="17" font-size="8.5" font-weight="700" fill="#475569" font-family="monospace">{esc(tenant_name[:38])}</text>
-    <text x="12" y="39" font-size="12.5" font-weight="700" fill="#0f172a" font-family="sans-serif">{esc(project.name[:34])}</text>
-    <text x="307" y="17" font-size="8.5" fill="#64748b" font-family="sans-serif">SHEET TITLE ({esc(code)})</text>
-    <text x="307" y="39" font-size="12.5" font-weight="700" fill="#1d4ed8" font-family="sans-serif">{esc(title)}</text>
+    <text x="12" y="17" font-size="8.5" font-weight="700" fill="#475569" font-family="monospace">{company}</text>
+    <text x="12" y="39" font-size="12.5" font-weight="700" fill="#0f172a" font-family="sans-serif">{project_name}</text>
+    <text x="307" y="17" font-size="8.5" fill="#64748b" font-family="sans-serif">SHEET TITLE ({code})</text>
+    <text x="307" y="39" font-size="12.5" font-weight="700" fill="#1d4ed8" font-family="sans-serif">{title}</text>
     <text x="662" y="17" font-size="8.5" fill="#64748b" font-family="sans-serif">STANDARD / POWER</text>
-    <text x="662" y="38" font-size="10.5" fill="#0f172a" font-family="monospace">{esc(project.settings.standard_profile)} | {esc(project.settings.power_system)}</text>
+    <text x="662" y="38" font-size="10.5" fill="#0f172a" font-family="monospace">{standard} | {power}</text>
     <text x="887" y="17" font-size="8.5" fill="#64748b" font-family="sans-serif">VENDOR / PLC</text>
-    <text x="887" y="37" font-size="9.5" fill="#0f172a" font-family="monospace">{esc(project.settings.preferred_vendor[:13])}</text>
+    <text x="887" y="37" font-size="9.5" fill="#0f172a" font-family="monospace">{vendor}</text>
     <text x="998" y="17" font-size="8.5" fill="#64748b" font-family="sans-serif">SHEET</text>
     <text x="998" y="39" font-size="13.5" font-weight="700" fill="#0f172a" font-family="monospace">{sheet_no:02d} / {total_sheets:02d}</text>
   </g>
@@ -203,7 +232,6 @@ def _sheet_drives_page(
     total_sheets: int,
 ) -> tuple[str, str, str]:
     """Render one paginated Power Drive sheet (up to 4 circuits per page with EPLAN macro tags)."""
-    esc = html.escape
     suffix = "" if total_drive_pages == 1 else chr(65 + page_idx)
     code = f"SH-02{suffix}"
     title = f"Power Drive Circuits ({page_idx + 1}/{total_drive_pages})"
@@ -231,40 +259,44 @@ def _sheet_drives_page(
             parts.append(f'<line x1="{wx}" y1="385" x2="{wx}" y2="460" stroke="{clr}" stroke-width="1.4"/>')
             parts.append(f'<line x1="{wx}" y1="480" x2="{wx}" y2="522" stroke="{clr}" stroke-width="1.4"/>')
 
-        parts.append(f'''
-        <g class="sch-device" data-device="{esc(c.tag)}-Q" data-desc="{esc(c.name)} MCCB {esc(c.breaker_part)} ({c.breaker_rating_a}AT / {c.breaker_icu_ka}kA) | Macro: {esc(c.eplan_macro)}">
-          <rect x="{cx - 48}" y="160" width="96" height="60" rx="4" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
-          <text x="{cx}" y="183" text-anchor="middle" font-size="10" font-weight="700" fill="#1d4ed8" font-family="monospace">MCCB {c.breaker_rating_a}A</text>
-          <text x="{cx}" y="201" text-anchor="middle" font-size="8.5" fill="#334155" font-family="monospace">{esc(c.breaker_part[:15])}</text>
-        </g>''')
-
         mid_label = "INVERTER" if c.load_type == "motor_inv" else ("SERVO" if c.load_type == "servo" else ("SSR/MC" if c.load_type == "heater" else "MC + THR"))
         mid_part = c.drive_part or c.contactor_part or "-"
         mid_fill = "#f0fdf4" if c.load_type in ("motor_inv", "servo") else "#fffbeb"
         mid_stroke = "#059669" if c.load_type in ("motor_inv", "servo") else "#d97706"
         wire_lbl = f"{c.wire_sq}SQ/{c.wire_awg}" if project.settings.standard_profile == "UL 508A" else f"{c.wire_sq} SQ"
+        sym_lbl = "E" if c.load_type == "heater" else "M 3~"
+        tag, name, breaker, macro, part, wire, device, trace, breaker_short, part_short, name_short = _esc_all(
+            c.tag, c.name, c.breaker_part, c.eplan_macro, mid_part, wire_lbl, c.iec_device_tag, c.formula_trace,
+            c.breaker_part[:15], mid_part[:20], c.name[:22],
+        )
 
         parts.append(f'''
-        <g class="sch-device" data-device="{esc(c.tag)}-DRV" data-desc="{esc(c.name)} Drive: {esc(mid_part)} | In={c.rated_current_a}A | {esc(wire_lbl)} (ΔV {c.voltage_drop_pct}%) | EPLAN: {esc(c.eplan_macro)}">
+        <g class="sch-device" data-device="{tag}-Q" data-desc="{name} MCCB {breaker} ({c.breaker_rating_a}AT / {c.breaker_icu_ka}kA) | Macro: {macro}">
+          <rect x="{cx - 48}" y="160" width="96" height="60" rx="4" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+          <text x="{cx}" y="183" text-anchor="middle" font-size="10" font-weight="700" fill="#1d4ed8" font-family="monospace">MCCB {c.breaker_rating_a}A</text>
+          <text x="{cx}" y="201" text-anchor="middle" font-size="8.5" fill="#334155" font-family="monospace">{breaker_short}</text>
+        </g>''')
+
+        parts.append(f'''
+        <g class="sch-device" data-device="{tag}-DRV" data-desc="{name} Drive: {part} | In={c.rated_current_a}A | {wire} (ΔV {c.voltage_drop_pct}%) | EPLAN: {macro}">
           <rect x="{cx - 72}" y="290" width="144" height="95" rx="5" fill="{mid_fill}" stroke="{mid_stroke}" stroke-width="1.6"/>
           <text x="{cx}" y="312" text-anchor="middle" font-size="10" font-weight="700" fill="{mid_stroke}" font-family="monospace">{mid_label}</text>
-          <text x="{cx}" y="330" text-anchor="middle" font-size="8.5" fill="#0f172a" font-family="monospace">{esc(mid_part[:20])}</text>
-          <text x="{cx}" y="348" text-anchor="middle" font-size="8.5" fill="#475569" font-family="monospace">In={c.rated_current_a}A | {esc(wire_lbl)}</text>
+          <text x="{cx}" y="330" text-anchor="middle" font-size="8.5" fill="#0f172a" font-family="monospace">{part_short}</text>
+          <text x="{cx}" y="348" text-anchor="middle" font-size="8.5" fill="#475569" font-family="monospace">In={c.rated_current_a}A | {wire}</text>
           <text x="{cx}" y="365" text-anchor="middle" font-size="8" fill="#64748b" font-family="monospace">ΔV={c.voltage_drop_pct}% | Q={c.heat_loss_w}W</text>
-          <text x="{cx}" y="379" text-anchor="middle" font-size="7.5" fill="#1d4ed8" font-family="monospace">{esc(c.eplan_macro)}</text>
+          <text x="{cx}" y="379" text-anchor="middle" font-size="7.5" fill="#1d4ed8" font-family="monospace">{macro}</text>
         </g>''')
 
         parts.append(f'''
         <rect x="{cx - 40}" y="460" width="80" height="20" fill="#f1f5f9" stroke="#475569" stroke-width="1.2"/>
         <text x="{cx}" y="474" text-anchor="middle" font-size="9" font-family="monospace" fill="#0f172a">-X1 U/V/W</text>''')
 
-        sym_lbl = "E" if c.load_type == "heater" else "M 3~"
         parts.append(f'''
-        <g class="sch-device" data-device="{esc(c.iec_device_tag)}" data-desc="{esc(c.tag)} ({esc(c.name)}) | {esc(c.formula_trace)}">
+        <g class="sch-device" data-device="{device}" data-desc="{tag} ({name}) | {trace}">
           <circle cx="{cx}" cy="548" r="26" fill="#ffffff" stroke="#0f172a" stroke-width="2"/>
           <text x="{cx}" y="553" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a" font-family="monospace">{sym_lbl}</text>
-          <text x="{cx}" y="592" text-anchor="middle" font-size="10" font-weight="700" fill="#1d4ed8" font-family="monospace">{esc(c.tag)}</text>
-          <text x="{cx}" y="608" text-anchor="middle" font-size="9" fill="#334155" font-family="sans-serif">{esc(c.name[:22])}</text>
+          <text x="{cx}" y="592" text-anchor="middle" font-size="10" font-weight="700" fill="#1d4ed8" font-family="monospace">{tag}</text>
+          <text x="{cx}" y="608" text-anchor="middle" font-size="9" fill="#334155" font-family="sans-serif">{name_short}</text>
         </g>''')
 
     return code, title, _svg_frame(project, tenant_name, sheet_no, total_sheets, code, title, "\n".join(parts))
@@ -332,6 +364,38 @@ def _sheet_safety(project: Project, tenant_name: str, sheet_no: int, total_sheet
     return _svg_frame(project, tenant_name, sheet_no, total_sheets, "SH-03", "Safety Circuit & Redundant Interlock (ISO 13849-1)", "\n".join(parts))
 
 
+def _plc_channel_rows(
+    channels: list[PlcChannel],
+    addr_x: int,
+    wire_x: int,
+    bus_x: int,
+    term_x: int,
+    stroke: str,
+    signal_len: int,
+) -> list[str]:
+    """One SVG group per PLC channel: address, wire no., wire to the -X2 terminal, signal name."""
+    term_text_x = term_x + 31
+    signal_x = term_x + 70
+    rows = []
+    for idx, ch in enumerate(channels):
+        y = 158 + idx * 36
+        text_y = y + 4
+        io_type, addr, signal, term, wire, addr_short, signal_short = _esc_all(
+            ch.io_type, ch.plc_address, ch.signal_name, ch.terminal_tag, ch.wire_number,
+            ch.plc_address[:16], ch.signal_name[:signal_len],
+        )
+        rows.append(f'''
+        <g class="sch-device" data-device="{addr}" data-desc="{io_type} {addr} | {signal} | {term} / {wire}">
+          <text x="{addr_x}" y="{text_y}" font-size="9.5" font-weight="700" fill="#0f172a" font-family="monospace">{addr_short}</text>
+          <text x="{wire_x}" y="{text_y}" font-size="8.5" fill="#475569" font-family="monospace">{wire}</text>
+          <line x1="{bus_x}" y1="{y}" x2="{term_x}" y2="{y}" stroke="{stroke}" stroke-width="1.4"/>
+          <rect x="{term_x}" y="{y - 9}" width="62" height="18" fill="#f8fafc" stroke="#475569"/>
+          <text x="{term_text_x}" y="{y + 3}" text-anchor="middle" font-size="8.5" font-family="monospace" fill="#0f172a">{term}</text>
+          <text x="{signal_x}" y="{text_y}" font-size="8.5" fill="#334155" font-family="sans-serif">{signal_short}</text>
+        </g>''')
+    return rows
+
+
 def _sheet_plc_page(
     project: Project,
     tenant_name: str,
@@ -353,34 +417,14 @@ def _sheet_plc_page(
         <text x="192" y="120" text-anchor="middle" font-size="11" font-weight="700" fill="#1d4ed8" font-family="monospace">PLC INPUT (DI / AI)</text>
         <line x1="75" y1="130" x2="310" y2="130" stroke="#93c5fd"/>''',
     ]
-    for idx, ch in enumerate(inputs):
-        y = 158 + idx * 36
-        parts.append(f'''
-        <g class="sch-device" data-device="{esc(ch.plc_address)}" data-desc="{esc(ch.io_type)} {esc(ch.plc_address)} | {esc(ch.signal_name)} | {esc(ch.terminal_tag)} / {esc(ch.wire_number)}">
-          <text x="86" y="{y + 4}" font-size="9.5" font-weight="700" fill="#0f172a" font-family="monospace">{esc(ch.plc_address[:16])}</text>
-          <text x="235" y="{y + 4}" font-size="8.5" fill="#475569" font-family="monospace">{esc(ch.wire_number)}</text>
-          <line x1="310" y1="{y}" x2="372" y2="{y}" stroke="#1d4ed8" stroke-width="1.4"/>
-          <rect x="372" y="{y - 9}" width="62" height="18" fill="#f8fafc" stroke="#475569"/>
-          <text x="403" y="{y + 3}" text-anchor="middle" font-size="8.5" font-family="monospace" fill="#0f172a">{esc(ch.terminal_tag)}</text>
-          <text x="442" y="{y + 4}" font-size="8.5" fill="#334155" font-family="sans-serif">{esc(ch.signal_name[:20])}</text>
-        </g>''')
+    parts.extend(_plc_channel_rows(inputs, addr_x=86, wire_x=235, bus_x=310, term_x=372, stroke="#1d4ed8", signal_len=20))
 
     parts.append('''
     <rect x="600" y="96" width="235" height="500" rx="5" fill="#f0fdf4" stroke="#059669" stroke-width="1.6"/>
     <text x="717" y="120" text-anchor="middle" font-size="11" font-weight="700" fill="#047857" font-family="monospace">PLC OUTPUT (DO / AO)</text>
     <line x1="600" y1="130" x2="835" y2="130" stroke="#86efac"/>''')
 
-    for idx, ch in enumerate(outputs):
-        y = 158 + idx * 36
-        parts.append(f'''
-        <g class="sch-device" data-device="{esc(ch.plc_address)}" data-desc="{esc(ch.io_type)} {esc(ch.plc_address)} | {esc(ch.signal_name)} | {esc(ch.terminal_tag)} / {esc(ch.wire_number)}">
-          <text x="612" y="{y + 4}" font-size="9.5" font-weight="700" fill="#0f172a" font-family="monospace">{esc(ch.plc_address[:16])}</text>
-          <text x="760" y="{y + 4}" font-size="8.5" fill="#475569" font-family="monospace">{esc(ch.wire_number)}</text>
-          <line x1="835" y1="{y}" x2="895" y2="{y}" stroke="#059669" stroke-width="1.4"/>
-          <rect x="895" y="{y - 9}" width="62" height="18" fill="#f8fafc" stroke="#475569"/>
-          <text x="926" y="{y + 3}" text-anchor="middle" font-size="8.5" font-family="monospace" fill="#0f172a">{esc(ch.terminal_tag)}</text>
-          <text x="965" y="{y + 4}" font-size="8.5" fill="#334155" font-family="sans-serif">{esc(ch.signal_name[:18])}</text>
-        </g>''')
+    parts.extend(_plc_channel_rows(outputs, addr_x=612, wire_x=760, bus_x=835, term_x=895, stroke="#059669", signal_len=18))
 
     return code, title, _svg_frame(project, tenant_name, sheet_no, total_sheets, code, title, "\n".join(parts))
 

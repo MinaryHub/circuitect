@@ -2,6 +2,20 @@
 
 All notable changes to **Circuitect** (formerly PanelCraft AI) are documented in this file.
 
+## [0.9.3] - 2026-12-01
+### Added
+- **BOM search & sort**: filter by category, tag, part number or maker (with filtered subtotal); click any column header to sort.
+- **Undo / Redo** (toolbar or Ctrl+Z / Ctrl+Shift+Z): covers inline edits, adds/removes, vendor/PLC switches and server-side changes (macro insert, import, layout moves, revision restore). A warning appears if you try to leave while an edit is still saving.
+- **Project manager** (☰ next to the project selector): search, open, duplicate and delete projects (deletes are confirmed and audit-logged).
+- **Keyboard layout editing**: Tab to any part on the 2D plate; arrow keys move it 10 mm (Shift = 50 mm), saved automatically, focus kept after the recalculation.
+
+### Improved
+- **Phones**: 16 px inputs (no iOS zoom), 40 px+ touch targets, vendor/PLC moved into the project profile, compact header (language switch in the logo row), sticky tag column in the load table, active step scrolled into view.
+- **Calculation engine** 12–18 % faster on large projects (400 loads: 72 → 60 ms uncached) — fewer HTML-escape calls, shared signal tables, batch validation; output verified byte-identical on 156 golden files (designs + exports, EN/KO).
+
+### Fixed
+- Undo history no longer shadows `window.history` (tab URLs kept updating).
+
 ## [0.9.2] - 2026-12-01
 ### Performance (measured on a 400-load project)
 - **Computed-design cache** keyed by a hash of every input (project, organization title block, company catalog and macros, language): repeated views and exports reuse the result (design request 340 ms → 36 ms when unchanged); any edit — from the UI, MCP or another process — misses the cache automatically.

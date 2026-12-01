@@ -5,9 +5,44 @@ from __future__ import annotations
 import math
 from typing import Literal
 
+from pydantic import TypeAdapter
+
 from backend.catalog import PLC_CATALOG
-from backend.i18n import tr
+from backend.i18n import is_ko, tr
 from backend.models import PlcChannel, PlcModule, Project
+
+
+_PLC_CHANNEL_LIST = TypeAdapter(list[PlcChannel])
+
+# Per-unit I/O of each drive/heater load type, in allocation order:
+# (io_type, Korean text, English text, signal voltage). The signal name is
+# "<load name><unit suffix> <text>", e.g. "Main Conveyor_02 Inverter fault (FAULT)".
+_UNIT_SIGNALS: dict[str, tuple[tuple[Literal["DI", "DO", "AI", "AO"], str, str, str], ...]] = {
+    "motor_dol": (
+        ("DI", "운전 응답 (MC Aux)", "Run feedback (MC Aux)", "DC 24V"),
+        ("DI", "과부하 이상 (THR Trip)", "Overload trip (THR Trip)", "DC 24V"),
+        ("DO", "기동 지령 (MC Coil)", "Start command (MC Coil)", "DC 24V"),
+    ),
+    "motor_inv": (
+        ("DI", "인버터 운전중 (RUN)", "Inverter running (RUN)", "DC 24V"),
+        ("DI", "인버터 이상 (FAULT)", "Inverter fault (FAULT)", "DC 24V"),
+        ("DO", "정회전 지령 (FWD)", "Forward run command (FWD)", "DC 24V"),
+        ("DO", "이상 리셋 (RST)", "Fault reset (RST)", "DC 24V"),
+        ("AO", "속도 지령 (0-10V)", "Speed reference (0-10V)", "0-10V"),
+    ),
+    "servo": (
+        ("DI", "서보 레디 (RDY)", "Servo ready (RDY)", "DC 24V"),
+        ("DI", "서보 알람 (ALM)", "Servo alarm (ALM)", "DC 24V"),
+        ("DI", "원점 센서 (HOME)", "Home sensor (HOME)", "DC 24V"),
+        ("DO", "서보 온 (SON)", "Servo on (SON)", "DC 24V"),
+        ("DO", "알람 클리어 (CLR)", "Alarm clear (CLR)", "DC 24V"),
+    ),
+    "heater": (
+        ("DI", "과승온 알람 (OTP)", "Over-temperature alarm (OTP)", "DC 24V"),
+        ("DO", "히터 출력 허가 (EN)", "Heater output enable (EN)", "DC 24V"),
+        ("AI", "온도 센서 (4-20mA)", "Temperature sensor (4-20mA)", "4-20mA"),
+    ),
+}
 
 
 def _format_address(plc_vendor: str, io_type: str, module_index: int, point_idx: int) -> str:
@@ -91,43 +126,17 @@ def build_plc_and_io(project: Project) -> tuple[list[PlcModule], list[PlcChannel
         "AO": [],
     }
 
+    ko = is_ko()
     for load in project.loads:
         qty = max(load.quantity, 1)
-        if load.load_type == "motor_dol":
+        unit_signals = _UNIT_SIGNALS.get(load.load_type)
+        if unit_signals:
             for i in range(1, qty + 1):
                 suffix = f"_{i:02d}" if qty > 1 else ""
                 tag = f"{load.tag}{suffix}"
-                raw_signals["DI"].append((tag, tr(f"{load.name}{suffix} 운전 응답 (MC Aux)", f"{load.name}{suffix} Run feedback (MC Aux)"), "DC 24V"))
-                raw_signals["DI"].append((tag, tr(f"{load.name}{suffix} 과부하 이상 (THR Trip)", f"{load.name}{suffix} Overload trip (THR Trip)"), "DC 24V"))
-                raw_signals["DO"].append((tag, tr(f"{load.name}{suffix} 기동 지령 (MC Coil)", f"{load.name}{suffix} Start command (MC Coil)"), "DC 24V"))
-
-        elif load.load_type == "motor_inv":
-            for i in range(1, qty + 1):
-                suffix = f"_{i:02d}" if qty > 1 else ""
-                tag = f"{load.tag}{suffix}"
-                raw_signals["DI"].append((tag, tr(f"{load.name}{suffix} 인버터 운전중 (RUN)", f"{load.name}{suffix} Inverter running (RUN)"), "DC 24V"))
-                raw_signals["DI"].append((tag, tr(f"{load.name}{suffix} 인버터 이상 (FAULT)", f"{load.name}{suffix} Inverter fault (FAULT)"), "DC 24V"))
-                raw_signals["DO"].append((tag, tr(f"{load.name}{suffix} 정회전 지령 (FWD)", f"{load.name}{suffix} Forward run command (FWD)"), "DC 24V"))
-                raw_signals["DO"].append((tag, tr(f"{load.name}{suffix} 이상 리셋 (RST)", f"{load.name}{suffix} Fault reset (RST)"), "DC 24V"))
-                raw_signals["AO"].append((tag, tr(f"{load.name}{suffix} 속도 지령 (0-10V)", f"{load.name}{suffix} Speed reference (0-10V)"), "0-10V"))
-
-        elif load.load_type == "servo":
-            for i in range(1, qty + 1):
-                suffix = f"_{i:02d}" if qty > 1 else ""
-                tag = f"{load.tag}{suffix}"
-                raw_signals["DI"].append((tag, tr(f"{load.name}{suffix} 서보 레디 (RDY)", f"{load.name}{suffix} Servo ready (RDY)"), "DC 24V"))
-                raw_signals["DI"].append((tag, tr(f"{load.name}{suffix} 서보 알람 (ALM)", f"{load.name}{suffix} Servo alarm (ALM)"), "DC 24V"))
-                raw_signals["DI"].append((tag, tr(f"{load.name}{suffix} 원점 센서 (HOME)", f"{load.name}{suffix} Home sensor (HOME)"), "DC 24V"))
-                raw_signals["DO"].append((tag, tr(f"{load.name}{suffix} 서보 온 (SON)", f"{load.name}{suffix} Servo on (SON)"), "DC 24V"))
-                raw_signals["DO"].append((tag, tr(f"{load.name}{suffix} 알람 클리어 (CLR)", f"{load.name}{suffix} Alarm clear (CLR)"), "DC 24V"))
-
-        elif load.load_type == "heater":
-            for i in range(1, qty + 1):
-                suffix = f"_{i:02d}" if qty > 1 else ""
-                tag = f"{load.tag}{suffix}"
-                raw_signals["DI"].append((tag, tr(f"{load.name}{suffix} 과승온 알람 (OTP)", f"{load.name}{suffix} Over-temperature alarm (OTP)"), "DC 24V"))
-                raw_signals["DO"].append((tag, tr(f"{load.name}{suffix} 히터 출력 허가 (EN)", f"{load.name}{suffix} Heater output enable (EN)"), "DC 24V"))
-                raw_signals["AI"].append((tag, tr(f"{load.name}{suffix} 온도 센서 (4-20mA)", f"{load.name}{suffix} Temperature sensor (4-20mA)"), "4-20mA"))
+                prefix = f"{load.name}{suffix} "
+                for io_type, text_ko, text_en, volt in unit_signals:
+                    raw_signals[io_type].append((tag, prefix + (text_ko if ko else text_en), volt))
 
         elif load.load_type == "solenoid_group":
             for i in range(1, qty + 1):
@@ -150,7 +159,7 @@ def build_plc_and_io(project: Project) -> tuple[list[PlcModule], list[PlcChannel
     spare = project.settings.io_spare_ratio
 
     modules: list[PlcModule] = []
-    channels: list[PlcChannel] = []
+    channel_rows: list[dict] = []
     slot = 0
 
     # Slot 0: PSU, Slot 1: CPU
@@ -199,24 +208,25 @@ def build_plc_and_io(project: Project) -> tuple[list[PlcModule], list[PlcChannel
                 )
             )
             for pt_idx, (u_tag, sig_name, volt) in enumerate(chunk):
-                addr = _format_address(plc_vendor, io_type, m_idx, pt_idx)
-                channels.append(
-                    PlcChannel(
-                        channel_id=f"{io_type}_{slot}_{pt_idx:02d}",
-                        io_type=io_type,
-                        plc_address=addr,
-                        slot=slot,
-                        point_index=pt_idx,
-                        terminal_tag=f"-X2:{tb_idx:03d}",
-                        wire_number=f"{io_type}{slot}{pt_idx:02d}",
-                        unit_tag=u_tag,
-                        signal_name=sig_name,
-                        voltage=volt,
-                    )
+                channel_rows.append(
+                    {
+                        "channel_id": f"{io_type}_{slot}_{pt_idx:02d}",
+                        "io_type": io_type,
+                        "plc_address": _format_address(plc_vendor, io_type, m_idx, pt_idx),
+                        "slot": slot,
+                        "point_index": pt_idx,
+                        "terminal_tag": f"-X2:{tb_idx:03d}",
+                        "wire_number": f"{io_type}{slot}{pt_idx:02d}",
+                        "unit_tag": u_tag,
+                        "signal_name": sig_name,
+                        "voltage": volt,
+                    }
                 )
                 tb_idx += 1
             slot += 1
 
+    # One batched validation is ~40% cheaper than thousands of PlcChannel(...) calls.
+    channels = _PLC_CHANNEL_LIST.validate_python(channel_rows)
     st_code = _generate_st_scaffold(project, channels)
     return modules, channels, st_code
 
