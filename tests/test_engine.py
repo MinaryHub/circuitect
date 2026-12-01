@@ -1,4 +1,4 @@
-"""Comprehensive unit & integration tests for Circuitect v0.2 engineering engine."""
+"""Comprehensive unit & integration tests for PanelCraft AI v0.2 engineering engine."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def _build_minimal_pdf(text_ascii: str) -> bytes:
     )
 
 
-class TestCircuitectEngine(unittest.TestCase):
+class TestPanelCraftEngine(unittest.TestCase):
     def _sample_project(self) -> Project:
         return Project(
             id="PRJ-TEST01",
@@ -506,7 +506,7 @@ class TestCircuitectEngine(unittest.TestCase):
         )
         assert init_res is not None
         self.assertEqual(init_res["result"]["protocolVersion"], "2025-03-26")
-        self.assertEqual(init_res["result"]["serverInfo"]["name"], "circuitect-mcp")
+        self.assertEqual(init_res["result"]["serverInfo"]["name"], "panelcraft-ai-mcp")
         self.assertIsNone(handle_mcp_jsonrpc({"jsonrpc": "2.0", "method": "notifications/initialized"}))
 
         meta = get_mcp_server_metadata("http://localhost:8000")
@@ -549,7 +549,7 @@ class TestCircuitectEngine(unittest.TestCase):
 
         # 3. Resources & Prompts
         res_read = handle_mcp_jsonrpc(
-            {"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "circuitect://projects/PRJ-BAT01/eplan.aml"}}
+            {"jsonrpc": "2.0", "id": 6, "method": "resources/read", "params": {"uri": "panelcraft://projects/PRJ-BAT01/eplan.aml"}}
         )
         assert res_read is not None
         self.assertIn("<CAEXFile", res_read["result"]["contents"][0]["text"])

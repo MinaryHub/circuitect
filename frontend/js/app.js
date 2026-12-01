@@ -1,4 +1,4 @@
-/** Circuitect — Main Workspace Controller (EN default / KO toggle, Auto-Updater, GitHub Community, PWA) */
+/** PanelCraft AI — Main Workspace Controller (EN default / KO toggle, Auto-Updater, GitHub Community, PWA) */
 
 import { api } from "./api.js";
 import { applyStaticTranslations, getLang, setLang, t } from "./i18n.js";
@@ -12,8 +12,8 @@ import { renderSchematicView } from "./components/schematicView.js";
 import { renderVerifyView } from "./components/verifyView.js";
 
 const TABS = ["loads", "bom", "io", "schematic", "layout", "verify", "revisions"];
-const LAST_PROJECT_KEY = "circuitect_last_project";
-const LAST_TENANT_KEY = "circuitect_last_tenant";
+const LAST_PROJECT_KEY = "panelcraft_last_project";
+const LAST_TENANT_KEY = "panelcraft_last_tenant";
 
 const safeStorage = {
   get(k) {
@@ -1019,7 +1019,7 @@ $("btnBannerDismiss").addEventListener("click", () => ($("updateBanner").hidden 
 
 function readUpdateForm() {
   return {
-    github_repo: inpUpdRepo.value.trim() || "MinaryHub/circuitect",
+    github_repo: inpUpdRepo.value.trim() || "MinaryHub/panelcraft-ai",
     channel: selUpdChannel.value,
     auto_check_on_startup: chkUpdAuto.checked,
   };

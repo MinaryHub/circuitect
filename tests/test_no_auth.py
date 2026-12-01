@@ -19,10 +19,10 @@ from backend.storage import init_db
 
 class TestLocalActor(unittest.TestCase):
     def test_default_and_env_override(self) -> None:
-        with mock.patch.dict(os.environ, {"CIRCUITECT_USER_NAME": ""}):
+        with mock.patch.dict(os.environ, {"PANELCRAFT_USER_NAME": ""}):
             self.assertEqual(local_actor(), DEFAULT_ACTOR)
             self.assertEqual(local_actor(), "Local Engineer")
-        with mock.patch.dict(os.environ, {"CIRCUITECT_USER_NAME": "  Jane Doe "}):
+        with mock.patch.dict(os.environ, {"PANELCRAFT_USER_NAME": "  Jane Doe "}):
             self.assertEqual(local_actor(), "Jane Doe")
 
 
@@ -35,7 +35,7 @@ class TestNoAuthApi(unittest.TestCase):
         patcher = mock.patch("backend.storage._connect", lambda db_path=None: DatabaseSession(self.db))
         patcher.start()
         self.addCleanup(patcher.stop)
-        env = mock.patch.dict(os.environ, {"CIRCUITECT_USER_NAME": "Test Operator"})
+        env = mock.patch.dict(os.environ, {"PANELCRAFT_USER_NAME": "Test Operator"})
         env.start()
         self.addCleanup(env.stop)
         init_db()
@@ -101,7 +101,7 @@ class TestNoAuthApi(unittest.TestCase):
 
     def test_mcp_http_config_has_no_authorization_header(self) -> None:
         meta = self.client.get("/mcp").json()
-        server = meta["client_configs"]["streamable_http"]["mcpServers"]["circuitect"]
+        server = meta["client_configs"]["streamable_http"]["mcpServers"]["panelcraft-ai"]
         self.assertNotIn("headers", server)
         self.assertTrue(server["url"].endswith("/mcp"))
         self.assertNotIn("authorization", repr(meta).lower())

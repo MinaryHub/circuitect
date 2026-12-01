@@ -1,4 +1,4 @@
-/** Circuitect Electron Main Process — Bundles Python Backend & GitHub Auto-Updater */
+/** PanelCraft AI Electron Main Process — Bundles Python Backend & GitHub Auto-Updater */
 
 const { app, BrowserWindow, dialog, shell } = require("electron");
 const { autoUpdater } = require("electron-updater");
@@ -42,7 +42,7 @@ function waitForBackend(port, retries = 40) {
 function startBackend(port) {
   const isPackaged = app.isPackaged;
   if (isPackaged) {
-    const binName = process.platform === "win32" ? "circuitect-backend.exe" : "circuitect-backend";
+    const binName = process.platform === "win32" ? "panelcraft-backend.exe" : "panelcraft-backend";
     const binPath = path.join(process.resourcesPath, "backend", binName);
     backendProc = spawn(binPath, ["--port", String(port)], {
       stdio: "ignore",
@@ -66,7 +66,7 @@ function setupAutoUpdater() {
       .showMessageBox(mainWindow, {
         type: "info",
         buttons: ["Restart & Update", "Later"],
-        title: "Circuitect Update Ready",
+        title: "PanelCraft AI Update Ready",
         message: `Version ${info.version} has been downloaded. Restart now to apply the update?`,
       })
       .then((res) => {
@@ -86,7 +86,7 @@ async function createWindow() {
     height: 920,
     minWidth: 1024,
     minHeight: 680,
-    title: "Circuitect",
+    title: "PanelCraft AI",
     icon: path.join(__dirname, "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

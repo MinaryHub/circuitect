@@ -1,7 +1,7 @@
 {
-  "name": "circuitect-mobile",
-  "version": "0.9.3",
-  "description": "Circuitect Android APK / AAB mobile & tablet packaging via Capacitor",
+  "name": "panelcraft-ai-mobile",
+  "version": "0.9.4",
+  "description": "PanelCraft AI Android APK / AAB mobile & tablet packaging via Capacitor",
   "scripts": {
     "cap:add:android": "npx cap add android",
     "cap:sync": "npx cap sync android",

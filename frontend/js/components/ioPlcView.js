@@ -10,7 +10,7 @@ import { esc, virtualTable, won } from "../util.js";
  * within the browser session.
  */
 const interlockStore = new Map();
-const IL_SESSION_KEY = "circuitect_interlock";
+const IL_SESSION_KEY = "panelcraft_interlock";
 function loadInterlockState(projectId) {
   if (!interlockStore.has(projectId)) {
     try {

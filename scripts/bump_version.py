@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bump Circuitect semantic version consistently across VERSION, desktop, mobile, and PWA files.
+"""Bump PanelCraft AI semantic version consistently across VERSION, desktop, mobile, and PWA files.
 
 Usage:
     python3 scripts/bump_version.py 0.4.0
@@ -33,10 +33,10 @@ def main() -> None:
     sw_path = ROOT / "frontend/sw.js"
     if sw_path.exists():
         text = sw_path.read_text(encoding="utf-8")
-        text = re.sub(r'(?:circuitect|panelcraft-ai)-v[0-9A-Za-z.\-]+', f"circuitect-v{new_ver}", text)
+        text = re.sub(r'(?:circuitect|panelcraft-ai)-v[0-9A-Za-z.\-]+', f"panelcraft-ai-v{new_ver}", text)
         sw_path.write_text(text, encoding="utf-8")
 
-    print(f"Updated Circuitect version to v{new_ver} across VERSION, desktop, mobile, and sw.js.")
+    print(f"Updated PanelCraft AI version to v{new_ver} across VERSION, desktop, mobile, and sw.js.")
 
 
 if __name__ == "__main__":

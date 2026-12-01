@@ -1,6 +1,10 @@
 # Changelog
 
-All notable changes to **Circuitect** (formerly PanelCraft AI) are documented in this file.
+All notable changes to **PanelCraft AI** are documented in this file.
+
+## [0.9.4] - 2026-12-01
+### Changed
+- **Name restored to PanelCraft AI** (v0.9.0–0.9.3 used the interim name "Circuitect"): app and window titles, installers (`ai.panelcraft.desktop`, `ai.panelcraft.app`), MCP server (`panelcraft-ai-mcp`, `panelcraft://` resources), export file names, drawing title blocks, Docker container names and GitHub links (`MinaryHub/panelcraft-ai`). Settings from the interim versions keep working: `CIRCUITECT_*` environment variables, a `circuitect.db` file, `circuitect://` MCP URIs and saved browser preferences.
 
 ## [0.9.3] - 2026-12-01
 ### Added

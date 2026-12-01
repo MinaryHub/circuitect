@@ -1,1 +1,1 @@
-"""Circuitect Backend Package."""
+"""PanelCraft AI Backend Package."""

@@ -15,7 +15,7 @@ from backend.config import env, resolve_db_path
 
 
 DEFAULT_SQLITE_PATH = resolve_db_path(
-    Path(env("DB_PATH") or str(Path(__file__).resolve().parent.parent / "circuitect.db"))
+    Path(env("DB_PATH") or str(Path(__file__).resolve().parent.parent / "panelcraft.db"))
 )
 
 

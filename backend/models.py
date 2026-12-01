@@ -1,4 +1,4 @@
-"""SSOT (Single Source of Truth) Pydantic models for Circuitect Multi-Tenant SaaS."""
+"""SSOT (Single Source of Truth) Pydantic models for PanelCraft AI Multi-Tenant SaaS."""
 
 from __future__ import annotations
 
@@ -349,7 +349,7 @@ class PanelLayout(BaseModel):
 
 class ComputedDesign(BaseModel):
     project: Project
-    tenant_name: str = "Circuitect Organization"
+    tenant_name: str = "PanelCraft AI Organization"
     power_summary: PowerSummary
     load_calculations: list[LoadCalculationResult]
     bom: list[BomItem]
@@ -435,7 +435,7 @@ class ImportCatalogResponse(BaseModel):
 
 
 class UpdateConfig(BaseModel):
-    github_repo: str = "MinaryHub/circuitect"
+    github_repo: str = "MinaryHub/panelcraft-ai"
     channel: Literal["stable", "beta"] = "stable"
     auto_check_on_startup: bool = True
 

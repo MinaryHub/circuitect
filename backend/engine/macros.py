@@ -142,7 +142,7 @@ def generate_eplan_ema_xml(
             "Name": project.name,
             "Type": "WindowMacro",
             "Version": "2024.0",
-            "Generator": "Circuitect SSOT",
+            "Generator": "PanelCraft AI SSOT",
         },
     )
     meta = ET.SubElement(root, "MacroMetadata")

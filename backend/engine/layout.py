@@ -577,7 +577,7 @@ def export_layout_dxf(project: Project, layout: PanelLayout) -> str:
     off_x = (layout.enclosure_w_mm - layout.plate_w_mm) / 2.0
     off_y = (layout.enclosure_h_mm - layout.plate_h_mm) / 2.0
     add_rect(off_x, off_y, layout.plate_w_mm, layout.plate_h_mm, "MOUNTING_PLATE")
-    add_text(off_x + 20, eh - 35, f"CIRCUITECT 2D LAYOUT - {project.id} ({layout.enclosure_w_mm}x{layout.enclosure_h_mm}x{layout.enclosure_d_mm}mm)", 18.0, "TEXT")
+    add_text(off_x + 20, eh - 35, f"PANELCRAFT 2D LAYOUT - {project.id} ({layout.enclosure_w_mm}x{layout.enclosure_h_mm}x{layout.enclosure_d_mm}mm)", 18.0, "TEXT")
 
     for c in layout.components:
         cad_x = off_x + c.x_mm

@@ -1,6 +1,6 @@
-appId: ai.circuitect.desktop
-productName: Circuitect
-copyright: Copyright © 2026 Circuitect Contributors
+appId: ai.panelcraft.desktop
+productName: PanelCraft AI
+copyright: Copyright © 2026 PanelCraft AI Contributors
 
 directories:
   output: ../dist/desktop
@@ -20,7 +20,7 @@ extraResources:
 publish:
   - provider: github
     owner: MinaryHub
-    repo: circuitect
+    repo: panelcraft-ai
 
 win:
   icon: build/icon.ico
@@ -45,7 +45,7 @@ mac:
 
 linux:
   icon: build/icon.png
-  maintainer: Circuitect Contributors <dev@panelcraft.ai>
+  maintainer: PanelCraft AI Contributors <dev@panelcraft.ai>
   category: Development;Engineering
   target:
     - target: AppImage

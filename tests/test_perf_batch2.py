@@ -17,8 +17,8 @@ class TestBatch2(unittest.TestCase):
         import importlib
 
         cls._tmp = tempfile.TemporaryDirectory()
-        cls._old = os.environ.get("CIRCUITECT_DB_PATH")
-        os.environ["CIRCUITECT_DB_PATH"] = os.path.join(cls._tmp.name, "b2.db")
+        cls._old = os.environ.get("PANELCRAFT_DB_PATH")
+        os.environ["PANELCRAFT_DB_PATH"] = os.path.join(cls._tmp.name, "b2.db")
         import backend.db
         import backend.main
         import backend.storage
@@ -36,9 +36,9 @@ class TestBatch2(unittest.TestCase):
 
         cls.client.__exit__(None, None, None)
         if cls._old is None:
-            os.environ.pop("CIRCUITECT_DB_PATH", None)
+            os.environ.pop("PANELCRAFT_DB_PATH", None)
         else:
-            os.environ["CIRCUITECT_DB_PATH"] = cls._old
+            os.environ["PANELCRAFT_DB_PATH"] = cls._old
         import backend.db
         import backend.main
         import backend.storage

@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: circuitect-postgres
+    container_name: panelcraft-ai-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-panelcraft}
@@ -17,12 +17,12 @@ services:
 
   panelcraft-api:
     build: .
-    container_name: circuitect-app
+    container_name: panelcraft-ai-saas
     restart: unless-stopped
     env_file:
       - .env
     environment:
-      - CIRCUITECT_DB_PATH=/data/panelcraft.db
+      - PANELCRAFT_DB_PATH=/data/panelcraft.db
       - DATABASE_URL=${DATABASE_URL:-postgresql://panelcraft:panelcraft_secret@postgres:5432/panelcraft}
     volumes:
       - panelcraft_data:/data
@@ -34,7 +34,7 @@ services:
 
   nginx:
     image: nginx:1.27-alpine
-    container_name: circuitect-proxy
+    container_name: panelcraft-ai-proxy
     restart: unless-stopped
     ports:
       # No login: bound to localhost by default. Use "80:80" only on a trusted

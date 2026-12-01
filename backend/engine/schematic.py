@@ -435,7 +435,7 @@ def synthesize_schematics(
     calcs: list[LoadCalculationResult],
     modules: list[PlcModule],
     channels: list[PlcChannel],
-    tenant_name: str = "Circuitect Organization",
+    tenant_name: str = "PanelCraft AI Organization",
 ) -> list[SchematicSheet]:
     """Synthesize auto-paginated multi-sheet IEC 61082 schematics covering 100% of power loads & PLC I/O."""
     power_loads = [c for c in calcs if c.load_type in ("motor_dol", "motor_inv", "servo", "heater")]
@@ -532,7 +532,7 @@ def export_dxf(
         add_rect(ox + 0, 0, 420, 297, "BORDER")
         add_rect(ox + 10, 10, 400, 277, "BORDER")
         add_rect(ox + 10, 10, 400, 22, "TITLEBLOCK")
-        add_text(ox + 15, 22, f"CIRCUITECT - {project.id} | SH-{page_idx + 1:02d}/{len(pages):02d} | {project.settings.standard_profile} | {project.settings.power_system}", 3.8, "TEXT")
+        add_text(ox + 15, 22, f"PANELCRAFT AI - {project.id} | SH-{page_idx + 1:02d}/{len(pages):02d} | {project.settings.standard_profile} | {project.settings.power_system}", 3.8, "TEXT")
         add_text(ox + 15, 14, f"MAIN: {summary.main_breaker_part} ({summary.main_breaker_rating_a}A/{summary.panel_sccr_ka}kA) | SMPS: {summary.smps_selected_part} | TR: {summary.transformer_part or 'NONE'}", 2.8, "TEXT")
 
         add_line(ox + 25, 245, ox + 395, 245, "POWER_BUS")

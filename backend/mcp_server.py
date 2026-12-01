@@ -1,8 +1,8 @@
-"""Circuitect — Model Context Protocol (MCP) Server (JSON-RPC 2.0, Stdio + Streamable HTTP).
+"""PanelCraft AI — Model Context Protocol (MCP) Server (JSON-RPC 2.0, Stdio + Streamable HTTP).
 
 Implements MCP 2025-03-26 / 2024-11-05 with zero external SDK dependencies:
 - 12 Industrial Control Panel SSOT Engineering Tools (sizing, IEC 60909/60890, BOM, PLC I/O, 2D layout, EPLAN export)
-- Live MCP Resources & Resource Templates (circuitect://...)
+- Live MCP Resources & Resource Templates (panelcraft://...)
 - Engineering Prompt Templates (RFP design, compliance audit, vendor quote comparison)
 
 Usage (Stdio transport for Claude Desktop, Cursor, Windsurf, VS Code, Antigravity):
@@ -97,7 +97,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_projects",
-        "description": "List control panel engineering projects stored in Circuitect SSOT (optionally filtered by tenant_id).",
+        "description": "List control panel engineering projects stored in PanelCraft AI SSOT (optionally filtered by tenant_id).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -286,19 +286,19 @@ MCP_TOOLS: list[dict[str, Any]] = [
 
 MCP_STATIC_RESOURCES: list[dict[str, Any]] = [
     {
-        "uri": "circuitect://tenants",
+        "uri": "panelcraft://tenants",
         "name": "Organization Workspaces (Tenants)",
         "description": "B2B equipment manufacturer workspaces and default electrical/PLC standards.",
         "mimeType": "application/json",
     },
     {
-        "uri": "circuitect://projects",
+        "uri": "panelcraft://projects",
         "name": "Control Panel Projects",
         "description": "All control panel SSOT projects with power system, vendor, and load counts.",
         "mimeType": "application/json",
     },
     {
-        "uri": "circuitect://macros",
+        "uri": "panelcraft://macros",
         "name": "EPLAN Circuit Macro Library",
         "description": "Standard and company custom EPLAN Electric P8 .ema macro templates.",
         "mimeType": "application/json",
@@ -307,25 +307,25 @@ MCP_STATIC_RESOURCES: list[dict[str, Any]] = [
 
 MCP_RESOURCE_TEMPLATES: list[dict[str, Any]] = [
     {
-        "uriTemplate": "circuitect://projects/{project_id}/design",
+        "uriTemplate": "panelcraft://projects/{project_id}/design",
         "name": "Computed Control Panel SSOT Design",
         "description": "Full electrical calculation, IEC 60909/60890 analysis, BOM, PLC I/O, and rule verification JSON.",
         "mimeType": "application/json",
     },
     {
-        "uriTemplate": "circuitect://projects/{project_id}/eplan.aml",
+        "uriTemplate": "panelcraft://projects/{project_id}/eplan.aml",
         "name": "EPLAN AutomationML (CAEX 2.15)",
         "description": "Synchronized EPLAN Electric P8 / Pro Panel AML exchange file.",
         "mimeType": "application/xml",
     },
     {
-        "uriTemplate": "circuitect://projects/{project_id}/plcopen.xml",
+        "uriTemplate": "panelcraft://projects/{project_id}/plcopen.xml",
         "name": "PLCopen TC6 XML",
         "description": "Vendor-neutral IEC 61131-3 PLCopen TC6 XML project file.",
         "mimeType": "application/xml",
     },
     {
-        "uriTemplate": "circuitect://projects/{project_id}/main.st",
+        "uriTemplate": "panelcraft://projects/{project_id}/main.st",
         "name": "PLC IEC 61131-3 Structured Text",
         "description": "Auto-generated PLC Main Control ST program mapped to actual I/O addresses.",
         "mimeType": "text/plain",
@@ -418,7 +418,7 @@ def _summarize_design(design) -> dict[str, Any]:
 
 
 def execute_mcp_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Execute a registered Circuitect MCP tool and return structured JSON result."""
+    """Execute a registered PanelCraft AI MCP tool and return structured JSON result."""
     _ensure_db()
     args = arguments or {}
 
@@ -640,23 +640,23 @@ def execute_mcp_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def read_mcp_resource(uri: str) -> dict[str, Any]:
-    """Resolve a circuitect:// MCP resource URI."""
-    if uri.startswith("panelcraft://"):  # pre-rename clients
-        uri = "circuitect://" + uri[len("panelcraft://"):]
+    """Resolve a panelcraft:// MCP resource URI."""
+    if uri.startswith("circuitect://"):  # clients configured during the interim v0.9.0–0.9.3 name
+        uri = "panelcraft://" + uri[len("circuitect://"):]
     _ensure_db()
-    if uri == "circuitect://tenants":
+    if uri == "panelcraft://tenants":
         return {"uri": uri, "mimeType": "application/json", "text": json.dumps([t.model_dump() for t in list_tenants()], ensure_ascii=False, indent=2)}
-    if uri == "circuitect://projects":
+    if uri == "panelcraft://projects":
         return {"uri": uri, "mimeType": "application/json", "text": json.dumps(execute_mcp_tool("list_projects", {}), ensure_ascii=False, indent=2)}
-    if uri == "circuitect://macros":
+    if uri == "panelcraft://macros":
         payload = {
             "standard_macros": [m.model_dump() for m in STANDARD_MACROS],
             "company_custom_macros": [m.model_dump() for m in list_custom_macros()],
         }
         return {"uri": uri, "mimeType": "application/json", "text": json.dumps(payload, ensure_ascii=False, indent=2)}
 
-    if uri.startswith("circuitect://projects/"):
-        parts = uri[len("circuitect://projects/") :].split("/", 1)
+    if uri.startswith("panelcraft://projects/"):
+        parts = uri[len("panelcraft://projects/") :].split("/", 1)
         if len(parts) == 2:
             pid, sub = parts
             prj = get_project(pid)
@@ -676,7 +676,7 @@ def read_mcp_resource(uri: str) -> dict[str, Any]:
 
 
 def get_mcp_prompt(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Render a reusable Circuitect MCP engineering prompt."""
+    """Render a reusable PanelCraft AI MCP engineering prompt."""
     args = arguments or {}
     if name == "design_panel_from_rfp":
         rfp = args.get("rfp_text", "")
@@ -689,7 +689,7 @@ def get_mcp_prompt(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     "content": {
                         "type": "text",
                         "text": (
-                            f"Use Circuitect MCP tools to design an industrial control panel compliant with {std}:\n"
+                            f"Use PanelCraft AI MCP tools to design an industrial control panel compliant with {std}:\n"
                             f"1. Call `create_project_from_rfp` with the RFP below.\n"
                             f"2. Call `run_engineering_verification` and fix any ERRORs (safety, voltage drop, IEC 60909 Icu, or 2D collisions).\n"
                             f"3. Summarize Power, IEC 60909 short-circuit selectivity, IEC 60890 cooling, PLC I/O, and BOM total.\n"
@@ -781,12 +781,12 @@ def handle_mcp_jsonrpc(payload: dict[str, Any]) -> Optional[dict[str, Any]]:
                         "prompts": {"listChanged": False},
                     },
                     "serverInfo": {
-                        "name": "circuitect-mcp",
-                        "title": "Circuitect Control Panel SSOT MCP Server",
+                        "name": "panelcraft-ai-mcp",
+                        "title": "PanelCraft AI Control Panel SSOT MCP Server",
                         "version": get_app_version(),
                     },
                     "instructions": (
-                        "Circuitect MCP Server provides deterministic industrial control panel engineering tools: "
+                        "PanelCraft AI MCP Server provides deterministic industrial control panel engineering tools: "
                         "electrical capacity sizing, IEC 60909 short-circuit & selectivity, IEC 60890 thermal cooling, "
                         "7-vendor BOM, 6-vendor PLC I/O & ST interlocks, 2D mounting plate layout, and EPLAN AML/.ema export."
                     ),
@@ -848,7 +848,7 @@ def handle_mcp_jsonrpc(payload: dict[str, Any]) -> Optional[dict[str, Any]]:
 def get_mcp_server_metadata(base_url: str = "http://localhost:8000") -> dict[str, Any]:
     """Return MCP server discovery metadata & ready-to-paste client configs."""
     return {
-        "name": "circuitect-mcp",
+        "name": "panelcraft-ai-mcp",
         "version": get_app_version(),
         "protocol_version": MCP_PROTOCOL_VERSION,
         "transports": {
@@ -865,16 +865,16 @@ def get_mcp_server_metadata(base_url: str = "http://localhost:8000") -> dict[str
         "client_configs": {
             "claude_desktop_stdio": {
                 "mcpServers": {
-                    "circuitect": {
+                    "panelcraft-ai": {
                         "command": "python3",
                         "args": ["-m", "backend.mcp_server"],
-                        "cwd": "/path/to/circuitect",
+                        "cwd": "/path/to/panelcraft-ai",
                     }
                 }
             },
             "streamable_http": {
                 "mcpServers": {
-                    "circuitect": {
+                    "panelcraft-ai": {
                         "url": f"{base_url.rstrip('/')}/mcp",
                     }
                 }

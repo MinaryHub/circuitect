@@ -1,4 +1,4 @@
-/** REST API client for the Circuitect backend */
+/** REST API client for the PanelCraft AI backend */
 
 import { getLang } from "./i18n.js";
 
@@ -38,8 +38,8 @@ async function request(url, options = {}) {
   } catch {
     throw new ApiError(
       getLang() === "ko"
-        ? "네트워크 오류 — Circuitect 백엔드가 실행 중인지 확인하세요."
-        : "Network error — check that the Circuitect backend is running.",
+        ? "네트워크 오류 — PanelCraft AI 백엔드가 실행 중인지 확인하세요."
+        : "Network error — check that the PanelCraft AI backend is running.",
       0
     );
   }

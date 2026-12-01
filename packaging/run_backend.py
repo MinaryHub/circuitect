@@ -1,4 +1,4 @@
-"""Standalone entrypoint for PyInstaller-bundled Circuitect backend binary."""
+"""Standalone entrypoint for PyInstaller-bundled PanelCraft AI backend binary."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from backend.main import app
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Circuitect Embedded Backend Server")
+    parser = argparse.ArgumentParser(description="PanelCraft AI Embedded Backend Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
