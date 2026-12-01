@@ -595,10 +595,13 @@ def create_revision(
     return rev
 
 
-def list_revisions(project_id: str, db_path: Path = DB_PATH) -> list[RevisionRecord]:
+def list_revisions(project_id: str, db_path: Path = DB_PATH, include_snapshot: bool = True) -> list[RevisionRecord]:
+    cols = "*" if include_snapshot else (
+        "id, project_id, version_tag, status, author, summary, created_at, bom_total_krw, total_io_points, error_count"
+    )
     with _connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT * FROM revisions WHERE project_id = ? ORDER BY created_at DESC",
+            f"SELECT {cols} FROM revisions WHERE project_id = ? ORDER BY created_at DESC",
             (project_id,),
         ).fetchall()
     return [
@@ -613,7 +616,7 @@ def list_revisions(project_id: str, db_path: Path = DB_PATH) -> list[RevisionRec
             bom_total_krw=r["bom_total_krw"],
             total_io_points=r["total_io_points"],
             error_count=r["error_count"],
-            snapshot_json=json.loads(r["snapshot_json"]),
+            snapshot_json=json.loads(r["snapshot_json"]) if include_snapshot else {},
         )
         for r in rows
     ]

@@ -27,6 +27,8 @@ async function request(url, options = {}) {
   const headers = {
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
     "X-Lang": getLang(),
+    // Ask for designs without embedded SVG drawings; views fetch the one they show.
+    "X-Design-Lite": "1",
     ...(options.headers || {}),
   };
 

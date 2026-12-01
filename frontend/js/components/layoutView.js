@@ -2,7 +2,7 @@
 
 import { api } from "../api.js";
 import { getLang, t } from "../i18n.js";
-import { esc, won } from "../util.js";
+import { esc, getDrawingSvg, won } from "../util.js";
 
 let thermalMode = false;
 let layoutZoom = 1.0;
@@ -10,7 +10,8 @@ let layoutZoom = 1.0;
 
 export function renderLayoutView(container, design, onReloadDesign, showToast) {
   const { project, panel_layout: layout, power_summary: s } = design;
-  const activeSvg = thermalMode ? layout.svg_thermal : layout.svg;
+  const embeddedSvg = thermalMode ? layout.svg_thermal : layout.svg;
+  const svgUrl = api.exportUrl(project.id, "layout_svg", { thermal: thermalMode ? "true" : null });
   const isKo = getLang() === "ko";
   const hasOverrides = Object.keys(project.layout_overrides || {}).length > 0;
   const issues = layout.layout_issues || [];
@@ -104,7 +105,7 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
             <span class="mono" style="color:var(--accent-blue)">Snap: 10mm · ${layout.components.length} ${isKo ? "부품" : "parts"}</span>
           </div>
 
-          <div class="schematic-stage" id="layoutStage">${activeSvg}</div>
+          <div class="schematic-stage" id="layoutStage" aria-busy="true"><div class="drawing-loading">${isKo ? "배치도 불러오는 중…" : "Loading layout…"}</div></div>
         </div>
       </div>
 
@@ -162,7 +163,7 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
     </div>
   `;
 
-  const svg = container.querySelector(".interactive-layout-svg");
+  let svg = null; // assigned once the drawing has loaded (see bindSvg below)
   const inspector = container.querySelector("#layoutInspector");
 
   const stage = container.querySelector("#layoutStage");
@@ -215,7 +216,7 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
   }
 
   // --- Interactive SVG Drag-and-Drop (10mm Grid Snap + Live Collision & Wire Re-Calculation) ---
-  if (svg) {
+  const bindSvg = () => {
     const scale = parseFloat(svg.dataset.scale || "0.35");
     const marginLeft = parseFloat(svg.dataset.marginLeft || "80");
     const marginTop = parseFloat(svg.dataset.marginTop || "58");
@@ -331,5 +332,22 @@ export function renderLayoutView(container, design, onReloadDesign, showToast) {
         }
       });
     });
-  }
+  };
+
+  // Load only the drawing being shown (designs arrive without embedded SVGs).
+  const showSvg = (svgText) => {
+    if (!stage.isConnected) return; // view was re-rendered meanwhile
+    stage.innerHTML = svgText;
+    stage.removeAttribute("aria-busy");
+    svg = stage.querySelector(".interactive-layout-svg");
+    applyZoom();
+    if (svg) bindSvg();
+  };
+  if (embeddedSvg) showSvg(embeddedSvg);
+  else
+    getDrawingSvg(design, svgUrl)
+      .then(showSvg)
+      .catch((err) => {
+        if (stage.isConnected) stage.innerHTML = `<div class="empty-state">${esc(err.message)}</div>`;
+      });
 }

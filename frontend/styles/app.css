@@ -1327,3 +1327,11 @@ tr.flash-highlight > td { animation: flash-ring 2.4s ease-out; }
 .input-inline.is-invalid, .input.is-invalid {
   border-color: var(--err-red) !important; background: var(--err-red-soft) !important;
 }
+
+/* On-demand drawings & large-list navigation */
+.drawing-loading { padding: 60px 20px; text-align: center; color: var(--ink-muted); font-size: 13px; }
+.sheet-picker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sheet-picker select { width: auto; min-width: 260px; max-width: 100%; }
+.loads-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.loads-toolbar .input { max-width: 280px; }
+.pager { display: inline-flex; align-items: center; gap: 8px; }

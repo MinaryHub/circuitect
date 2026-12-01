@@ -2,6 +2,14 @@
 
 All notable changes to **Circuitect** (formerly PanelCraft AI) are documented in this file.
 
+## [0.9.2] - 2026-12-01
+### Performance (measured on a 400-load project)
+- **Computed-design cache** keyed by a hash of every input (project, organization title block, company catalog and macros, language): repeated views and exports reuse the result (design request 340 ms → 36 ms when unchanged); any edit — from the UI, MCP or another process — misses the cache automatically.
+- **Drawings on demand**: the web UI asks for designs without embedded SVGs (`X-Design-Lite: 1`) and fetches only the schematic sheet or layout it shows — edit responses shrink from 8.9 MB to 2.9 MB (≈210 KB gzipped). API clients that don't send the header still get full designs.
+- **Large lists**: I/O and terminal tables render only the visible rows (I/O tab 991 ms → ~115 ms, 47k → 2.5k DOM nodes); schematics with more than 12 sheets get a sheet picker with previous/next instead of hundreds of tab buttons (536 ms → ~140 ms); load schedules over 150 rows are paged (100 per page) with search, so an edit repaints ~100 rows.
+- Edit round trip ~200 ms (was 550–640 ms). GZip level 5 instead of 9 (compression 134 ms → 16 ms per multi-MB response).
+- Revision history lists summaries only; snapshots are loaded just for diff/restore (`?include_snapshot=true` to get them).
+
 ## [0.9.1] - 2026-12-01
 ### Performance
 - **Compressed API responses** (GZip): a 400-load project's design payload goes from 8.9 MB to ~400 KB on the wire; static files get `Cache-Control` (icons cached a week, app code revalidated via ETag).

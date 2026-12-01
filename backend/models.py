@@ -374,7 +374,7 @@ class RevisionRecord(BaseModel):
     bom_total_krw: int
     total_io_points: int
     error_count: int
-    snapshot_json: dict[str, Any]
+    snapshot_json: dict[str, Any] = Field(default_factory=dict)
 
 
 class LlmConfig(BaseModel):

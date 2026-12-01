@@ -9,7 +9,11 @@ Features:
 
 from __future__ import annotations
 
+import hashlib
 import math
+import threading
+from collections import OrderedDict
+from contextvars import ContextVar
 import re
 import urllib.parse
 import uuid
@@ -48,7 +52,7 @@ from backend.exporters import (
     export_terminals_csv,
     export_wire_labels_csv,
 )
-from backend.i18n import reset_lang, set_lang, tr
+from backend.i18n import get_lang, reset_lang, set_lang, tr
 from backend.importers import (
     export_catalog_template_csv,
     export_load_template_csv,
@@ -167,10 +171,13 @@ class LanguageMiddleware:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        token = set_lang(resolve_request_lang(scope.get("query_string", b""), scope.get("headers", [])))
+        headers = scope.get("headers", [])
+        token = set_lang(resolve_request_lang(scope.get("query_string", b""), headers))
+        lite_token = DESIGN_LITE.set(any(k.lower() == b"x-design-lite" and v.strip() == b"1" for k, v in headers))
         try:
             await self.app(scope, receive, send)
         finally:
+            DESIGN_LITE.reset(lite_token)
             reset_lang(token)
 
 
@@ -216,7 +223,8 @@ class StaticCacheMiddleware:
 app.add_middleware(StaticCacheMiddleware)
 # Design payloads are large, highly repetitive JSON/SVG (8.8 MB → ~450 KB for a
 # 400-load project); compress everything above 1 KB.
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+# Level 5: ~8x faster than the default 9 on multi-MB designs for ~15% larger output.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 
 @app.on_event("startup")
@@ -239,16 +247,91 @@ def _content_disposition(filename: str, disposition: str = "attachment") -> str:
     return value
 
 
+# ---------------------------------------------------------------------------
+# Computed-design cache (P7) and lightweight client responses (P5)
+# ---------------------------------------------------------------------------
+
+# Set per request by LanguageMiddleware from the "X-Design-Lite: 1" header the web UI sends.
+DESIGN_LITE: ContextVar[bool] = ContextVar("design_lite", default=False)
+
+_DESIGN_CACHE: "OrderedDict[str, ComputedDesign]" = OrderedDict()
+_DESIGN_CACHE_LOCK = threading.Lock()
+_DESIGN_CACHE_MAX = 8  # a 400-load design is tens of MB in memory; keep the cache bounded
+
+
+def _design_cache_key(project: Project, tenant_name: str, catalog: list, macros: list) -> str:
+    """Content hash of every input that affects the computed design (incl. UI language)."""
+    h = hashlib.sha256()
+    h.update(get_lang().encode())
+    h.update(b"\0" + tenant_name.encode())
+    h.update(b"\0" + project.model_dump_json().encode())
+    for item in catalog:
+        h.update(b"\0c" + item.model_dump_json().encode())
+    for item in macros:
+        h.update(b"\0m" + item.model_dump_json().encode())
+    return h.hexdigest()
+
+
+def clear_design_cache() -> None:
+    with _DESIGN_CACHE_LOCK:
+        _DESIGN_CACHE.clear()
+
+
+def design_for_client(design: ComputedDesign) -> ComputedDesign:
+    """Strip the large SVG drawings when the web UI asked for a lite payload.
+
+    The UI fetches a single schematic sheet or the layout SVG on demand via the
+    export endpoints (served from the design cache), so every save/edit response
+    no longer carries hundreds of sheets it does not display.
+    """
+    if not DESIGN_LITE.get():
+        return design
+    return design.model_copy(
+        update={
+            "schematic_sheets": [sh.model_copy(update={"svg": ""}) for sh in design.schematic_sheets],
+            "panel_layout": design.panel_layout.model_copy(update={"svg": "", "svg_thermal": ""}),
+        }
+    )
+
+
 def compute_full_design(
     project: Project,
     custom_catalog: list[CustomCatalogItem] | None = None,
     custom_macros: list[CustomEplanMacro] | None = None,
 ) -> ComputedDesign:
-    """Execute full SSOT pipeline: PLC/I/O -> Sizing/IEC60909/60890/BOM -> 2D Layout & Wire Routing -> Rules -> Schematics."""
+    """Cached front door for the SSOT pipeline.
+
+    Results are keyed by a hash of all inputs (project JSON, organization title block,
+    company catalog, company macros, language), so any edit — from the UI, MCP or
+    another process — naturally misses the cache. Callers treat designs as read-only.
+    """
     tenant = get_tenant(project.tenant_id)
     tenant_name = tenant.titleblock_company if tenant else "Circuitect Organization"
     catalog = custom_catalog if custom_catalog is not None else list_custom_catalog(tenant_id=project.tenant_id)
     macros = custom_macros if custom_macros is not None else list_custom_macros(tenant_id=project.tenant_id)
+    key = _design_cache_key(project, tenant_name, catalog, macros)
+    with _DESIGN_CACHE_LOCK:
+        hit = _DESIGN_CACHE.get(key)
+        if hit is not None:
+            _DESIGN_CACHE.move_to_end(key)
+            return hit
+    design = _compute_full_design_uncached(project, tenant_name, catalog, macros)
+    with _DESIGN_CACHE_LOCK:
+        _DESIGN_CACHE[key] = design
+        _DESIGN_CACHE.move_to_end(key)
+        while len(_DESIGN_CACHE) > _DESIGN_CACHE_MAX:
+            _DESIGN_CACHE.popitem(last=False)
+    return design
+
+
+def _compute_full_design_uncached(
+    project: Project,
+    tenant_name: str,
+    catalog: list[CustomCatalogItem],
+    macros: list[CustomEplanMacro],
+) -> ComputedDesign:
+    """Execute full SSOT pipeline: PLC/I/O -> Sizing/IEC60909/60890/BOM -> 2D Layout & Wire Routing -> Rules -> Schematics."""
+    project = project.model_copy(deep=True)  # the cached result must not alias the caller's object
     plc_modules, plc_channels, st_code = build_plc_and_io(project)
     power_summary, load_calcs, bom, bom_total = compute_electrical_and_bom(project, plc_modules, catalog, macros)
     terminals = build_terminals(load_calcs, plc_channels)
@@ -489,7 +572,7 @@ def api_apply_macro(project_id: str, macro_id: str) -> ComputedDesign:
     prj.loads.extend(units)
     save_project(prj)
     record_audit_log(prj.tenant_id, prj.id, "MACRO_APPLIED", f"Inserted macro {macro_id} (+{len(units)} units)", actor=actor)
-    return compute_full_design(prj)
+    return design_for_client(compute_full_design(prj))
 
 
 @app.get("/api/audit", response_model=list[AuditLogEntry])
@@ -511,7 +594,7 @@ def api_get_computed_design(project_id: str) -> ComputedDesign:
     prj = get_project(project_id)
     if not prj:
         raise HTTPException(status_code=404, detail="Project not found.")
-    return compute_full_design(prj)
+    return design_for_client(compute_full_design(prj))
 
 
 @app.post("/api/projects", response_model=ComputedDesign)
@@ -519,7 +602,7 @@ def api_save_and_compute_project(project: Project) -> ComputedDesign:
     actor = local_actor()
     saved = save_project(project)
     record_audit_log(saved.tenant_id, saved.id, "PROJECT_SAVED", f"Updated '{saved.name}' ({len(saved.loads)} loads, {saved.settings.preferred_vendor}/{saved.settings.plc_vendor})", actor=actor)
-    return compute_full_design(saved)
+    return design_for_client(compute_full_design(saved))
 
 
 @app.post("/api/projects/{project_id}/layout/positions", response_model=ComputedDesign)
@@ -541,7 +624,7 @@ def api_update_layout_positions(
     prj.layout_overrides = merged
     save_project(prj)
     record_audit_log(prj.tenant_id, prj.id, "LAYOUT_MOVED", f"Updated 2D positions for {', '.join(body.positions.keys())}", actor=actor)
-    return compute_full_design(prj)
+    return design_for_client(compute_full_design(prj))
 
 
 @app.post("/api/projects/{project_id}/layout/reset", response_model=ComputedDesign)
@@ -553,7 +636,7 @@ def api_reset_layout_positions(project_id: str) -> ComputedDesign:
     prj.layout_overrides = {}
     save_project(prj)
     record_audit_log(prj.tenant_id, prj.id, "LAYOUT_RESET", "Reset 2D mounting plate layout to IEC 61439 auto-placement", actor=actor)
-    return compute_full_design(prj)
+    return design_for_client(compute_full_design(prj))
 
 
 @app.delete("/api/projects/{project_id}")
@@ -590,7 +673,7 @@ async def api_import_loads(
     save_project(prj)
     record_audit_log(prj.tenant_id, prj.id, "LOADS_IMPORTED", f"Imported {len(units)} loads from '{file.filename}' ({mode})", actor=actor)
     design = compute_full_design(prj)
-    return ImportLoadsResponse(imported_count=len(units), skipped_rows=skipped, warnings=warnings, design=design)
+    return ImportLoadsResponse(imported_count=len(units), skipped_rows=skipped, warnings=warnings, design=design_for_client(design))
 
 
 @app.get("/api/catalog/custom", response_model=list[CustomCatalogItem])
@@ -715,8 +798,10 @@ REVISION_STATUSES = ("Draft", "In Review", "Released")
 
 
 @app.get("/api/projects/{project_id}/revisions", response_model=list[RevisionRecord])
-def api_list_revisions(project_id: str) -> list[RevisionRecord]:
-    return list_revisions(project_id)
+def api_list_revisions(project_id: str, include_snapshot: bool = False) -> list[RevisionRecord]:
+    # Snapshots (full loads/settings/BOM) are only needed for diff/restore, which load
+    # them server-side; the history table just needs the summary columns.
+    return list_revisions(project_id, include_snapshot=include_snapshot)
 
 
 @app.post("/api/projects/{project_id}/revisions", response_model=RevisionRecord)
@@ -791,7 +876,7 @@ def api_restore_revision(
     prj.layout_overrides = snap.get("layout_overrides", {})
     save_project(prj)
     record_audit_log(prj.tenant_id, prj.id, "REVISION_RESTORED", f"Rolled back project to {rev.version_tag}", actor=actor)
-    return compute_full_design(prj)
+    return design_for_client(compute_full_design(prj))
 
 
 @app.get("/api/projects/{project_id}/revisions/diff")

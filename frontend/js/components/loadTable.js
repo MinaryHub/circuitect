@@ -37,6 +37,17 @@ function invalidateTenantData(tenantId) {
   tenantDataCache.delete(tenantId);
 }
 
+// Large load lists are paged (and searchable) so an edit re-renders ~100 rows, not 400+.
+const PAGINATE_AT = 150;
+const PAGE_SIZE = 100;
+const loadsView = { projectId: null, page: 0, query: "", revealId: null };
+
+/** Make sure a load row is rendered (clear the filter, jump to its page) — used by "go to target". */
+export function revealLoad(loadId) {
+  loadsView.query = "";
+  loadsView.revealId = loadId;
+}
+
 // Client-side limits mirror the backend model (backend/models.py LoadUnit).
 const MAX_QTY = 1000;
 function validateCell(field, raw) {
@@ -114,8 +125,7 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
   const isUL = project.settings.standard_profile === "UL 508A";
   const detailsOpen = readDetailsState();
 
-  const rowsHtml = project.loads
-    .map((u) => {
+  const rowHtml = (u) => {
       const id = esc(u.id);
       const calc = calcMap.get(u.id);
       const isPower = ["motor_dol", "motor_inv", "servo", "heater"].includes(u.load_type);
@@ -168,8 +178,11 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
           <td class="num" title="${esc(calc?.formula_trace || "")}">${calc ? `${esc(calc.breaker_rating_a)}A` : "-"}</td>
           <td><button class="btn-icon btn-row-delete" data-remove="${id}" type="button" aria-label="${esc(t("btnDelete"))} ${esc(u.tag)}" title="${esc(t("btnDelete"))}">✕</button></td>
         </tr>`;
-    })
-    .join("");
+  };
+
+  if (loadsView.projectId !== project.id) Object.assign(loadsView, { projectId: project.id, page: 0, query: "", revealId: loadsView.revealId });
+  const paged = project.loads.length > PAGINATE_AT;
+  const LT_LABEL = Object.fromEntries(LOAD_TYPE_KEYS.map((k) => [k, t("lt_" + k).toLowerCase()]));
 
   const catalogListHtml = customCatalog.length
     ? `
@@ -337,7 +350,18 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
         </div>
         ${
           project.loads.length
-            ? `<div class="table-wrap" data-keep-scroll="loads">
+            ? `${
+                paged
+                  ? `<div class="loads-toolbar">
+              <input id="loadsSearch" class="input" type="search" value="${esc(loadsView.query)}" placeholder="${isKo ? "태그·이름·유형 검색…" : "Search tag, name, type…"}" aria-label="${isKo ? "부하 검색" : "Search loads"}" />
+              <div class="pager" role="navigation" aria-label="${isKo ? "페이지" : "Pages"}">
+                <button type="button" class="btn btn-secondary btn-sm" data-page-step="-1" aria-label="${isKo ? "이전 페이지" : "Previous page"}">‹</button>
+                <span id="loadsPageInfo" class="muted mono"></span>
+                <button type="button" class="btn btn-secondary btn-sm" data-page-step="1" aria-label="${isKo ? "다음 페이지" : "Next page"}">›</button>
+              </div>
+            </div>`
+                  : ""
+              }<div class="table-wrap" data-keep-scroll="loads">
           <table class="data-table load-table">
             <thead>
               <tr>
@@ -354,7 +378,7 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
                 <th><span class="sr-only">${esc(t("btnDelete"))}</span></th>
               </tr>
             </thead>
-            <tbody>${rowsHtml}</tbody>
+            <tbody id="loadsBody"></tbody>
           </table>
         </div>`
             : `<div class="empty-state">${esc(t("loadsEmpty"))}</div>`
@@ -647,88 +671,137 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
     );
   });
 
-  // --- Inline load editing (mutations are keyed by load id, never by row index) ---
-  container.querySelectorAll("[data-field]").forEach((el) => {
-    el.addEventListener("change", () => {
-      const loadId = el.dataset.idx;
-      const field = el.dataset.field;
-      const raw = el.type === "checkbox" ? el.checked : el.value;
-      if (typeof raw !== "boolean") {
-        const problem = validateCell(field, raw);
-        el.classList.toggle("is-invalid", Boolean(problem));
-        el.setAttribute("aria-invalid", problem ? "true" : "false");
-        if (problem) {
-          el.title = problem;
-          const tag = project.loads.find((l) => l.id === loadId)?.tag || "";
-          showToast(`${tag ? tag + " · " : ""}${problem}`, "error");
-          return; // keep the user's value in the cell so they can correct it
-        }
-        el.removeAttribute("title");
+  // --- Load rows: painted per page/filter; events are delegated so repaints keep working ---
+  const tbody = container.querySelector("#loadsBody");
+  const pageInfo = container.querySelector("#loadsPageInfo");
+  const visibleLoads = () => {
+    const q = loadsView.query.trim().toLowerCase();
+    if (!q) return project.loads;
+    return project.loads.filter(
+      (u) => u.tag.toLowerCase().includes(q) || u.name.toLowerCase().includes(q) || (LT_LABEL[u.load_type] || "").includes(q)
+    );
+  };
+  const paintRows = () => {
+    if (!tbody) return;
+    const rows = visibleLoads();
+    if (!paged) {
+      tbody.innerHTML = rows.map(rowHtml).join("");
+      return;
+    }
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    if (loadsView.revealId) {
+      const i = rows.findIndex((u) => u.id === loadsView.revealId);
+      if (i >= 0) loadsView.page = Math.floor(i / PAGE_SIZE);
+      loadsView.revealId = null;
+    }
+    loadsView.page = Math.min(Math.max(0, loadsView.page), pages - 1);
+    const from = loadsView.page * PAGE_SIZE;
+    const slice = rows.slice(from, from + PAGE_SIZE);
+    tbody.innerHTML = slice.length
+      ? slice.map(rowHtml).join("")
+      : `<tr><td colspan="11" class="empty-cell">${isKo ? "검색 결과가 없습니다." : "No matching loads."}</td></tr>`;
+    if (pageInfo) pageInfo.textContent = rows.length ? `${from + 1}–${from + slice.length} / ${rows.length}` : "0 / 0";
+    container.querySelector('[data-page-step="-1"]').disabled = loadsView.page === 0;
+    container.querySelector('[data-page-step="1"]').disabled = loadsView.page >= pages - 1;
+  };
+  paintRows();
+
+  const searchInput = container.querySelector("#loadsSearch");
+  let searchTimer = null;
+  searchInput?.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      loadsView.query = searchInput.value;
+      loadsView.page = 0;
+      paintRows();
+    }, 150);
+  });
+  container.querySelectorAll("[data-page-step]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      loadsView.page += Number(btn.dataset.pageStep);
+      paintRows();
+    })
+  );
+
+  // Inline load editing (mutations are keyed by load id, never by row index)
+  tbody?.addEventListener("change", (e) => {
+    const el = e.target.closest("[data-field]");
+    if (!el) return;
+    const loadId = el.dataset.idx;
+    const field = el.dataset.field;
+    const raw = el.type === "checkbox" ? el.checked : el.value;
+    if (typeof raw !== "boolean") {
+      const problem = validateCell(field, raw);
+      el.classList.toggle("is-invalid", Boolean(problem));
+      el.setAttribute("aria-invalid", problem ? "true" : "false");
+      if (problem) {
+        el.title = problem;
+        const tag = project.loads.find((l) => l.id === loadId)?.tag || "";
+        showToast(`${tag ? tag + " · " : ""}${problem}`, "error");
+        return; // keep the user's value in the cell so they can correct it
       }
-      onUpdateProject(
-        (p) => {
-          const item = p.loads.find((l) => l.id === loadId);
-          if (!item) return;
-          if (typeof raw === "boolean") item[field] = raw;
-          else if (field === "power_kw" || field === "cable_length_m") item[field] = Math.max(0, Number(raw) || 0);
-          else if (field === "quantity") item[field] = Math.max(1, parseInt(raw, 10) || 1);
-          else if (field === "tag") item[field] = String(raw).trim() || item.tag;
-          else {
-            item[field] = raw;
-            if (field === "load_type") {
-              if (["solenoid_group", "sensor_group", "safety_circuit"].includes(raw)) {
-                item.power_kw = 0;
-                item.voltage = 24;
-                item.phases = 0;
-                if (raw === "safety_circuit" && !item.safety_level) item.safety_level = "PLd";
-              } else if (raw === "servo") {
-                item.power_kw = item.power_kw || 0.75;
-                item.voltage = 220;
-                item.phases = 1;
-              } else {
-                item.power_kw = item.power_kw || 1.5;
-                item.voltage = 380;
-                item.phases = 3;
-              }
+      el.removeAttribute("title");
+    }
+    onUpdateProject(
+      (p) => {
+        const item = p.loads.find((l) => l.id === loadId);
+        if (!item) return;
+        if (typeof raw === "boolean") item[field] = raw;
+        else if (field === "power_kw" || field === "cable_length_m") item[field] = Math.max(0, Number(raw) || 0);
+        else if (field === "quantity") item[field] = Math.max(1, parseInt(raw, 10) || 1);
+        else if (field === "tag") item[field] = String(raw).trim() || item.tag;
+        else {
+          item[field] = raw;
+          if (field === "load_type") {
+            if (["solenoid_group", "sensor_group", "safety_circuit"].includes(raw)) {
+              item.power_kw = 0;
+              item.voltage = 24;
+              item.phases = 0;
+              if (raw === "safety_circuit" && !item.safety_level) item.safety_level = "PLd";
+            } else if (raw === "servo") {
+              item.power_kw = item.power_kw || 0.75;
+              item.voltage = 220;
+              item.phases = 1;
+            } else {
+              item.power_kw = item.power_kw || 1.5;
+              item.voltage = 380;
+              item.phases = 3;
             }
           }
-        },
-        { silent: true }
-      );
-    });
+        }
+      },
+      { silent: true }
+    );
   });
 
   // Enter in a text/number cell commits and moves to the same column on the next row.
-  container.querySelectorAll("input.input-inline:not([type=checkbox])").forEach((el) => {
-    el.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      const row = el.closest("tr");
-      const field = el.dataset.field;
-      const nextInput = row?.nextElementSibling?.querySelector(`[data-field="${field}"]`);
-      if (nextInput) nextInput.focus();
-      else el.blur();
-    });
+  tbody?.addEventListener("keydown", (e) => {
+    const el = e.target.closest("input.input-inline");
+    if (!el || el.type === "checkbox" || e.key !== "Enter") return;
+    e.preventDefault();
+    const nextInput = el.closest("tr")?.nextElementSibling?.querySelector(`[data-field="${el.dataset.field}"]`);
+    if (nextInput) nextInput.focus();
+    else el.blur();
   });
 
-  container.querySelectorAll("[data-remove]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const loadId = btn.dataset.remove;
-      const idx = project.loads.findIndex((l) => l.id === loadId);
-      const removed = project.loads[idx];
-      if (!removed) return;
-      btn.closest("tr")?.classList.add("row-removing");
-      onUpdateProject((p) => {
-        p.loads = p.loads.filter((l) => l.id !== loadId);
-      }, { silent: true }).then(() => {
-        showToast(t("toastLoadRemoved", { tag: removed.tag }), {
-          type: "info",
-          actionLabel: t("btnUndo"),
-          onAction: () =>
-            onUpdateProject((p) => {
-              if (!p.loads.some((l) => l.id === loadId)) p.loads.splice(Math.min(idx, p.loads.length), 0, removed);
-            }),
-        });
+  tbody?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-remove]");
+    if (!btn) return;
+    const loadId = btn.dataset.remove;
+    const idx = project.loads.findIndex((l) => l.id === loadId);
+    const removed = project.loads[idx];
+    if (!removed) return;
+    btn.closest("tr")?.classList.add("row-removing");
+    onUpdateProject((p) => {
+      p.loads = p.loads.filter((l) => l.id !== loadId);
+    }, { silent: true }).then(() => {
+      showToast(t("toastLoadRemoved", { tag: removed.tag }), {
+        type: "info",
+        actionLabel: t("btnUndo"),
+        onAction: () =>
+          onUpdateProject((p) => {
+            if (!p.loads.some((l) => l.id === loadId)) p.loads.splice(Math.min(idx, p.loads.length), 0, removed);
+          }),
       });
     });
   });
@@ -744,6 +817,8 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
   container.querySelectorAll("[data-add]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const load_type = btn.dataset.add;
+      loadsView.query = "";
+      loadsView.page = Number.MAX_SAFE_INTEGER; // clamped to the last page on repaint
       const { prefix, ...preset } = PRESETS[load_type];
       let addedTag = "";
       onUpdateProject(

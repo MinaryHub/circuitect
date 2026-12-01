@@ -6,7 +6,7 @@ import { captureViewState, esc, restoreViewState, withBusy } from "./util.js";
 import { renderBomView } from "./components/bomView.js";
 import { renderIoPlcView } from "./components/ioPlcView.js";
 import { renderLayoutView } from "./components/layoutView.js";
-import { renderLoadsView } from "./components/loadTable.js";
+import { renderLoadsView, revealLoad } from "./components/loadTable.js";
 import { renderRevisionsView } from "./components/revisionView.js";
 import { renderSchematicView } from "./components/schematicView.js";
 import { renderVerifyView } from "./components/verifyView.js";
@@ -261,7 +261,10 @@ async function navigateToTarget(target) {
   const onPlate = (state.design.panel_layout?.components || []).some((c) => c.tag === tgt);
   let tab = "loads";
   let selector = null;
-  if (load) selector = `tr[data-row="${CSS.escape(load.id)}"]`;
+  if (load) {
+    selector = `tr[data-row="${CSS.escape(load.id)}"]`;
+    revealLoad(load.id); // large lists are paged/filtered — make sure the row is rendered
+  }
   else if (slot) {
     tab = "io";
     selector = `.plc-slot[data-slot="${slot[1]}"]`;
@@ -276,7 +279,13 @@ async function navigateToTarget(target) {
     selector = "#thermalPanel";
   }
   await switchTab(tab);
-  const el = selector && elViewContainer.querySelector(selector);
+  if (!selector) return;
+  // Drawings (2D layout) load asynchronously after the view renders — wait briefly.
+  let el = elViewContainer.querySelector(selector);
+  for (let i = 0; !el && i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    el = elViewContainer.querySelector(selector);
+  }
   if (!el) return;
   el.scrollIntoView({ block: "center", behavior: "smooth" });
   el.classList.remove("flash-highlight");

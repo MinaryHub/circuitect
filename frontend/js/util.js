@@ -130,3 +130,75 @@ export async function withBusy(btn, fn) {
     delete btn.dataset.busy;
   }
 }
+
+// ---------------------------------------------------------------------------
+// On-demand drawings (P5): the UI receives designs without SVGs and fetches the one
+// drawing it shows. Cached per design object, so a new design (after an edit)
+// naturally refetches while tab switches reuse what is already loaded.
+// ---------------------------------------------------------------------------
+
+const drawingCache = new WeakMap();
+
+export function getDrawingSvg(design, url) {
+  let perDesign = drawingCache.get(design);
+  if (!perDesign) {
+    perDesign = new Map();
+    drawingCache.set(design, perDesign);
+  }
+  if (!perDesign.has(url)) {
+    const p = fetch(url).then((res) => {
+      if (!res.ok) throw new Error(`(${res.status}) drawing`);
+      return res.text();
+    });
+    p.catch(() => perDesign.delete(url));
+    perDesign.set(url, p);
+  }
+  return perDesign.get(url);
+}
+
+// ---------------------------------------------------------------------------
+// Virtualized table body (P6): renders only the rows inside the scroll viewport of
+// `wrap` (a fixed-height overflow container) plus an overscan margin. Small tables
+// are rendered in full. Returns { update(rows) } to swap the data (e.g. filtering).
+// ---------------------------------------------------------------------------
+
+export function virtualTable({ wrap, tbody, rows, renderRow, colSpan, threshold = 300, overscan = 20, emptyHtml = "" }) {
+  let data = rows;
+  let rowH = 36;
+  let raf = 0;
+  const spacer = (h) => (h > 0 ? `<tr aria-hidden="true" class="v-spacer"><td colspan="${colSpan}" style="height:${h}px;padding:0;border:none"></td></tr>` : "");
+
+  const paint = () => {
+    raf = 0;
+    if (!data.length) {
+      tbody.innerHTML = emptyHtml;
+      return;
+    }
+    if (data.length <= threshold) {
+      tbody.innerHTML = data.map(renderRow).join("");
+      return;
+    }
+    const viewH = wrap.clientHeight || 400;
+    const start = Math.max(0, Math.floor(wrap.scrollTop / rowH) - overscan);
+    const end = Math.min(data.length, Math.ceil((wrap.scrollTop + viewH) / rowH) + overscan);
+    tbody.innerHTML = spacer(start * rowH) + data.slice(start, end).map(renderRow).join("") + spacer((data.length - end) * rowH);
+    const first = tbody.querySelector("tr:not(.v-spacer)");
+    const measured = first?.getBoundingClientRect().height;
+    if (measured && Math.abs(measured - rowH) > 1) {
+      rowH = measured;
+      schedule();
+    }
+  };
+  const schedule = () => {
+    if (!raf) raf = requestAnimationFrame(paint);
+  };
+  wrap.addEventListener("scroll", schedule, { passive: true });
+  paint();
+  return {
+    update(nextRows) {
+      data = nextRows;
+      wrap.scrollTop = 0;
+      paint();
+    },
+  };
+}

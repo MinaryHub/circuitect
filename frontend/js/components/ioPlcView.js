@@ -2,7 +2,7 @@
 
 import { api } from "../api.js";
 import { getLang, t } from "../i18n.js";
-import { esc, won } from "../util.js";
+import { esc, virtualTable, won } from "../util.js";
 
 /**
  * Interlock requirement text and the last generated result, per project, so they
@@ -249,10 +249,21 @@ export function renderIoPlcView(container, design, showToast) {
   const filterEl = container.querySelector("#ioTypeFilter");
   const searchEl = container.querySelector("#ioSearchInput");
 
-  const renderRows = () => {
+  const ioRow = (ch) => `
+        <tr>
+          <td><span class="tag-pill pill-${esc(ch.io_type.toLowerCase())}">${esc(ch.io_type)}</span></td>
+          <td class="mono" style="font-weight:700">${esc(ch.plc_address)}</td>
+          <td class="mono">S${esc(ch.slot)}.${String(ch.point_index).padStart(2, "0")}</td>
+          <td class="mono">${esc(ch.terminal_tag)}</td>
+          <td class="mono">${esc(ch.wire_number)}</td>
+          <td class="mono">${esc(ch.unit_tag)}</td>
+          <td>${esc(ch.signal_name)}</td>
+          <td class="mono">${esc(ch.voltage)}</td>
+        </tr>`;
+  const filterRows = () => {
     const typeVal = filterEl.value;
     const q = searchEl.value.trim().toLowerCase();
-    const filtered = channels.filter((ch) => {
+    return channels.filter((ch) => {
       if (typeVal !== "ALL" && ch.io_type !== typeVal) return false;
       if (!q) return true;
       return (
@@ -262,26 +273,17 @@ export function renderIoPlcView(container, design, showToast) {
         ch.wire_number.toLowerCase().includes(q)
       );
     });
-    if (!filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">${isKo ? "검색 결과가 없습니다." : "No matching I/O points."}</td></tr>`;
-      return;
-    }
-    tbody.innerHTML = filtered
-      .map(
-        (ch) => `
-        <tr>
-          <td><span class="tag-pill pill-${ch.io_type.toLowerCase()}">${esc(ch.io_type)}</span></td>
-          <td class="mono" style="font-weight:700">${esc(ch.plc_address)}</td>
-          <td class="mono">S${esc(ch.slot)}.${String(ch.point_index).padStart(2, "0")}</td>
-          <td class="mono">${esc(ch.terminal_tag)}</td>
-          <td class="mono">${esc(ch.wire_number)}</td>
-          <td class="mono">${esc(ch.unit_tag)}</td>
-          <td>${esc(ch.signal_name)}</td>
-          <td class="mono">${esc(ch.voltage)}</td>
-        </tr>`
-      )
-      .join("");
   };
+  // Large projects have thousands of I/O points: render only the visible window.
+  const ioTable = virtualTable({
+    wrap: tbody.closest(".table-wrap"),
+    tbody,
+    rows: filterRows(),
+    colSpan: 8,
+    renderRow: ioRow,
+    emptyHtml: `<tr><td colspan="8" class="empty-cell">${isKo ? "검색 결과가 없습니다." : "No matching I/O points."}</td></tr>`,
+  });
+  const renderRows = () => ioTable.update(filterRows());
 
   filterEl.addEventListener("change", renderRows);
   let searchTimer = null;
@@ -289,7 +291,6 @@ export function renderIoPlcView(container, design, showToast) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(renderRows, 150);
   });
-  renderRows();
 
   container.querySelector("#btnCopySt").addEventListener("click", async () => {
     try {

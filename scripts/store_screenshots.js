@@ -70,6 +70,9 @@ const SHOTS = [
 async function prepareView(page, tab, { phone = false } = {}) {
   await page.goto(`${BASE}/#${tab}`, { waitUntil: "networkidle" });
   await page.waitForSelector("#viewContainer .panel", { timeout: 20000 });
+  // Drawings load on demand after the view renders.
+  if (tab === "schematic") await page.waitForSelector("#schematicStage svg", { timeout: 20000 });
+  if (tab === "layout") await page.waitForSelector("#layoutStage svg", { timeout: 20000 });
   await wait(600);
   if (tab === "io") {
     await page.click("[data-il-preset]");
@@ -153,6 +156,7 @@ async function captureReadme(browser) {
   await page.evaluate(() => window.scrollTo({ top: 220 }));
   await shot("05_mounting_plate_2d_layout_en.png");
   await page.click("#btnModeThermal");
+  await page.waitForSelector("#layoutStage svg", { timeout: 20000 });
   await wait(500);
   await page.evaluate(() => window.scrollTo({ top: 220 }));
   await shot("06_mounting_plate_thermal_heatmap_en.png");
