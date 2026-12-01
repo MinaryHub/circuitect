@@ -14,6 +14,7 @@ from typing import Any, Optional
 from pydantic import ValidationError
 
 from backend.actor import local_actor
+from backend.config import env
 from backend.db import DEFAULT_SQLITE_PATH, DatabaseSession
 from backend.models import (
     CustomCatalogItem,
@@ -465,10 +466,10 @@ def get_llm_config(db_path: Path = DB_PATH) -> LlmConfig:
     if row:
         return LlmConfig.model_validate_json(row["value_json"])
     return LlmConfig(
-        provider=os.getenv("PANELCRAFT_LLM_PROVIDER", "builtin"),  # type: ignore[arg-type]
-        base_url=os.getenv("PANELCRAFT_LLM_BASE_URL", "https://api.openai.com/v1"),
-        model=os.getenv("PANELCRAFT_LLM_MODEL", "gpt-4o-mini"),
-        api_key=os.getenv("PANELCRAFT_LLM_API_KEY", ""),
+        provider=env("LLM_PROVIDER", "builtin"),  # type: ignore[arg-type]
+        base_url=env("LLM_BASE_URL", "https://api.openai.com/v1"),
+        model=env("LLM_MODEL", "gpt-4o-mini"),
+        api_key=env("LLM_API_KEY", ""),
     )
 
 
@@ -491,7 +492,7 @@ def get_update_config(db_path: Path = DB_PATH) -> UpdateConfig:
     if row:
         return UpdateConfig.model_validate_json(row["value_json"])
     return UpdateConfig(
-        github_repo=os.getenv("PANELCRAFT_GITHUB_REPO", "knoxxr/panelcraft-ai"),
+        github_repo=env("GITHUB_REPO", "knoxxr/panelcraft-ai"),
     )
 
 

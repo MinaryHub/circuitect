@@ -5,7 +5,7 @@ import { getLang, t } from "../i18n.js";
 import { confirmDialog, esc, withBusy } from "../util.js";
 
 const LOAD_TYPE_KEYS = ["motor_inv", "motor_dol", "servo", "heater", "solenoid_group", "sensor_group", "safety_circuit"];
-const DETAILS_KEY = "panelcraft_details_open";
+const DETAILS_KEY = "circuitect_details_open";
 
 // The standard macro library is static for the lifetime of the backend; fetch it once.
 let standardMacrosPromise = null;

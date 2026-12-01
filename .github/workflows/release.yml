@@ -36,7 +36,7 @@ jobs:
         run: pip install fastapi uvicorn pydantic python-multipart pyinstaller
 
       - name: Bundle embedded Python backend binary
-        run: pyinstaller --clean --distpath dist/backend packaging/panelcraft-backend.spec
+        run: pyinstaller --clean --distpath dist/backend packaging/circuitect-backend.spec
 
       - name: Stage app icons for electron-builder
         shell: bash

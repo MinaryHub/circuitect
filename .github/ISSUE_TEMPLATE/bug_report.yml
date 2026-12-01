@@ -1,12 +1,12 @@
 name: Bug Report
-description: Report a calculation, schematic, EPLAN AML, layout, or UI bug in PanelCraft AI
+description: Report a calculation, schematic, EPLAN AML, layout, or UI bug in Circuitect
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: input
     id: version
     attributes:
-      label: PanelCraft AI Version
+      label: Circuitect Version
       placeholder: "v0.3.0"
     validations:
       required: true

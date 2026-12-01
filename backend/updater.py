@@ -23,7 +23,7 @@ def build_github_links(repo: str, version: str | None = None) -> dict[str, str]:
     rt = get_runtime_info()
     base = f"https://github.com/{clean_repo}"
     bug_body = urllib.parse.quote(
-        f"## Environment\n- PanelCraft AI Version: v{ver}\n- OS: {rt['os']} {rt['os_release']} ({rt['arch']})\n- Python: {rt['python_version']}\n\n## Description\n\n## Steps to Reproduce\n1. \n"
+        f"## Environment\n- Circuitect Version: v{ver}\n- OS: {rt['os']} {rt['os_release']} ({rt['arch']})\n- Python: {rt['python_version']}\n\n## Description\n\n## Steps to Reproduce\n1. \n"
     )
     feat_body = urllib.parse.quote(
         f"## Feature Summary\n\n## Control Panel / Engineering Context\n- Version: v{ver}\n"
@@ -79,7 +79,7 @@ def check_github_updates(cfg: UpdateConfig) -> UpdateCheckResponse:
     )
     headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": f"PanelCraft-AI/{current}",
+        "User-Agent": f"Circuitect/{current}",
     }
 
     try:

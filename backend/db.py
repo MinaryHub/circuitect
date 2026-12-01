@@ -11,9 +11,11 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
+from backend.config import env, resolve_db_path
 
-DEFAULT_SQLITE_PATH = Path(
-    os.getenv("PANELCRAFT_DB_PATH", str(Path(__file__).resolve().parent.parent / "panelcraft.db"))
+
+DEFAULT_SQLITE_PATH = resolve_db_path(
+    Path(env("DB_PATH") or str(Path(__file__).resolve().parent.parent / "circuitect.db"))
 )
 
 

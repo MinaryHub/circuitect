@@ -1,9 +1,9 @@
-# PanelCraft AI — Cloud SaaS Production Container
+# Circuitect — Cloud SaaS Production Container
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PANELCRAFT_DB_PATH=/data/panelcraft.db
+    CIRCUITECT_DB_PATH=/data/panelcraft.db
 
 WORKDIR /app
 

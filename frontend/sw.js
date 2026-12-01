@@ -1,5 +1,5 @@
-/** PanelCraft AI Service Worker — offline app shell (network-first) for Android/Desktop PWA installs */
-const CACHE_NAME = "panelcraft-ai-v0.9.0";
+/** Circuitect Service Worker — offline app shell (network-first) for Android/Desktop PWA installs */
+const CACHE_NAME = "circuitect-v0.9.0";
 const SHELL_ASSETS = [
   "/",
   "/styles/app.css",

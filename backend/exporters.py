@@ -91,12 +91,12 @@ def export_eplan_aml(design: ComputedDesign) -> str:
     )
     add_info = ET.SubElement(caex, "AdditionalInformation", {"AutomationMLVersion": "2.0"})
     writer_hdr = ET.SubElement(add_info, "WriterHeader")
-    ET.SubElement(writer_hdr, "WriterName").text = "PanelCraft AI SSOT Engine"
-    ET.SubElement(writer_hdr, "WriterID").text = "PanelCraft-AI"
-    ET.SubElement(writer_hdr, "WriterVendor").text = "PanelCraft"
+    ET.SubElement(writer_hdr, "WriterName").text = "Circuitect SSOT Engine"
+    ET.SubElement(writer_hdr, "WriterID").text = "Circuitect"
+    ET.SubElement(writer_hdr, "WriterVendor").text = "Circuitect"
     ET.SubElement(writer_hdr, "WriterVersion").text = "0.2.0"
 
-    ih = ET.SubElement(caex, "InstanceHierarchy", {"Name": f"PanelCraft_{p.id}"})
+    ih = ET.SubElement(caex, "InstanceHierarchy", {"Name": f"Circuitect_{p.id}"})
     panel_el = ET.SubElement(ih, "InternalElement", {"Name": "=A1+P1", "ID": _uid()})
     _add_attr(panel_el, "ProjectName", p.name)
     _add_attr(panel_el, "Client", p.client)
@@ -187,7 +187,7 @@ def export_plcopen_xml(design: ComputedDesign) -> str:
         "fileHeader",
         {
             "companyName": design.tenant_name,
-            "productName": "PanelCraft AI",
+            "productName": "Circuitect",
             "productVersion": "0.4.0",
             "creationDateTime": p.updated_at,
         },

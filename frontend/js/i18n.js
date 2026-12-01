@@ -1,10 +1,24 @@
-/** PanelCraft AI Bilingual i18n Dictionary (English default, Korean toggle) */
+/** Circuitect Bilingual i18n Dictionary (English default, Korean toggle) */
 
-const STORAGE_KEY = "panelcraft_lang";
+const STORAGE_KEY = "circuitect_lang";
+
+// One-time migration of saved preferences from the pre-rename "panelcraft_*" keys.
+(() => {
+  try {
+    for (const k of ["lang", "last_tenant", "last_project", "details_open"]) {
+      const legacy = localStorage.getItem(`panelcraft_${k}`);
+      if (legacy !== null && localStorage.getItem(`circuitect_${k}`) === null) localStorage.setItem(`circuitect_${k}`, legacy);
+      if (legacy !== null) localStorage.removeItem(`panelcraft_${k}`);
+    }
+    localStorage.removeItem("panelcraft_jwt"); // login was removed in v0.9
+  } catch {
+    // storage unavailable — nothing to migrate
+  }
+})();
 
 export const DICT = {
   en: {
-    pageTitle: "PanelCraft AI — Control Panel Design Automation",
+    pageTitle: "Circuitect — Control Panel Electrical Design",
     brandSub: "Control Panel Electrical Design",
     org: "Org",
     project: "Project",
@@ -259,7 +273,7 @@ export const DICT = {
     toastMcpApplied: "MCP tool '{tool}' applied to workspace.",
     toastLoadRemoved: "Removed {tag}.",
     toastLoadAdded: "Added {tag}.",
-    toastOffline: "Network error — check that the PanelCraft backend is running.",
+    toastOffline: "Network error — check that the Circuitect backend is running.",
     updateAvailable: "Update available: v{latest} (current v{current})",
     checkedAt: "Checked",
     openReleases: "Open Releases Page",
@@ -305,7 +319,7 @@ export const DICT = {
   },
 
   ko: {
-    pageTitle: "PanelCraft AI — 전장·제어반 자동화 제어설계 플랫폼",
+    pageTitle: "Circuitect — 제어반 전기설계 자동화",
     brandSub: "제어반 전기설계 자동화",
     org: "제조사",
     project: "프로젝트",
@@ -548,7 +562,7 @@ export const DICT = {
     toastMcpApplied: "MCP 툴 '{tool}' 결과를 워크스페이스에 반영했습니다.",
     toastLoadRemoved: "{tag} 삭제됨.",
     toastLoadAdded: "{tag} 추가됨.",
-    toastOffline: "네트워크 오류 — PanelCraft 백엔드가 실행 중인지 확인하세요.",
+    toastOffline: "네트워크 오류 — Circuitect 백엔드가 실행 중인지 확인하세요.",
     updateAvailable: "업데이트 가능: v{latest} (현재 v{current})",
     checkedAt: "확인 시각",
     openReleases: "릴리즈 페이지 열기",

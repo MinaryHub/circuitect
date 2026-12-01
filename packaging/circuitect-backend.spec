@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec to bundle PanelCraft AI FastAPI backend + frontend for Windows/macOS/Linux."""
+"""PyInstaller spec to bundle Circuitect FastAPI backend + frontend for Windows/macOS/Linux."""
 
 from pathlib import Path
 
@@ -39,7 +39,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="panelcraft-backend",
+    name="circuitect-backend",
     debug=False,
     strip=False,
     upx=True,

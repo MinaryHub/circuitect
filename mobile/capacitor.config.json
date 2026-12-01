@@ -1,6 +1,6 @@
 {
-  "appId": "ai.panelcraft.app",
-  "appName": "PanelCraft AI",
+  "appId": "ai.circuitect.app",
+  "appName": "Circuitect",
   "webDir": "../frontend",
   "server": {
     "androidScheme": "https",

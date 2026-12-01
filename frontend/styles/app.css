@@ -1,5 +1,5 @@
 /* ==========================================================================
-   PanelCraft AI — Swiss Industrial Engineering Design System (Vanilla CSS)
+   Circuitect — Swiss Industrial Engineering Design System (Vanilla CSS)
    Bright precision CAD/CAE workspace aesthetic
    ========================================================================== */
 
@@ -1222,6 +1222,10 @@ tr.row-removing { opacity: 0.35; transition: opacity 0.2s ease; }
 .sticky-head thead th { position: sticky; top: 0; z-index: 1; }
 .load-table td { padding-top: 5px; padding-bottom: 5px; }
 
+/* key/value summary tables: label left, value right, values may wrap instead of overflowing */
+.kv-table td:first-child { width: 44%; color: var(--ink-secondary); }
+.kv-table td.num { white-space: normal; overflow-wrap: anywhere; }
+
 /* Collapsible panels */
 details.panel-collapsible > summary { list-style: none; cursor: pointer; user-select: none; }
 details.panel-collapsible > summary::-webkit-details-marker { display: none; }
@@ -1287,7 +1291,7 @@ details.panel-collapsible:not([open]) > summary { border-bottom: none; }
   /* key/value summary tables stack label above value on phones */
   .kv-table tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
   .kv-table td { display: block; border: none; padding: 1px 4px; }
-  .kv-table td:first-child { font-size: 12px; color: var(--ink-muted); }
+  .kv-table td:first-child { font-size: 12px; color: var(--ink-muted); width: auto; }
   .kv-table td.num { text-align: left !important; white-space: normal; }
   .modal-backdrop { padding: 0; align-items: flex-end; }
   .modal-panel { max-width: none !important; border-radius: var(--radius-lg) var(--radius-lg) 0 0; max-height: 92vh; overflow-y: auto; }

@@ -2,7 +2,7 @@
 /**
  * Capture app screenshots and compose app-store listing images.
  *
- *   PANELCRAFT_DB_PATH=/tmp/shots.db uvicorn backend.main:app --port 8811 &
+ *   CIRCUITECT_DB_PATH=/tmp/shots.db uvicorn backend.main:app --port 8811 &
  *   node scripts/store_screenshots.js http://localhost:8811
  *
  * Outputs (relative to repo root):
@@ -22,7 +22,7 @@ const ROOT = path.resolve(__dirname, "..");
 const OUT = path.join(ROOT, "screenshots");
 const RAW = path.join(OUT, "store", "_raw");
 const ICON = "data:image/svg+xml;base64," + fs.readFileSync(path.join(ROOT, "assets", "icons", "icon.svg")).toString("base64");
-const APP_NAME = "PanelCraft AI";
+const APP_NAME = "Circuitect";
 
 const mk = (p) => fs.mkdirSync(p, { recursive: true });
 const dataUrl = (file) => "data:image/png;base64," + fs.readFileSync(file).toString("base64");
@@ -114,7 +114,7 @@ async function captureRaw(browser) {
   for (const lang of ["en", "ko"]) {
     // Desktop 1440×900 @2x → 2880×1800
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    await ctx.addInitScript((l) => localStorage.setItem("panelcraft_lang", l), lang);
+    await ctx.addInitScript((l) => localStorage.setItem("circuitect_lang", l), lang);
     const page = await ctx.newPage();
     for (const s of SHOTS) {
       await prepareView(page, s.tab);
@@ -124,7 +124,7 @@ async function captureRaw(browser) {
 
     // Phone (Pixel 7 emulation)
     const pctx = await browser.newContext({ ...devices["Pixel 7"] });
-    await pctx.addInitScript((l) => localStorage.setItem("panelcraft_lang", l), lang);
+    await pctx.addInitScript((l) => localStorage.setItem("circuitect_lang", l), lang);
     const ppage = await pctx.newPage();
     for (const s of SHOTS) {
       await prepareView(ppage, s.tab, { phone: true });
@@ -137,7 +137,7 @@ async function captureRaw(browser) {
 /** README / docs raw captures (same names as before so README links keep working). */
 async function captureReadme(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-  await ctx.addInitScript(() => localStorage.setItem("panelcraft_lang", "en"));
+  await ctx.addInitScript(() => localStorage.setItem("circuitect_lang", "en"));
   const page = await ctx.newPage();
   const shot = (name) => page.screenshot({ path: path.join(OUT, name) });
 
@@ -168,7 +168,7 @@ async function captureReadme(browser) {
   await ctx.close();
 
   const kctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-  await kctx.addInitScript(() => localStorage.setItem("panelcraft_lang", "ko"));
+  await kctx.addInitScript(() => localStorage.setItem("circuitect_lang", "ko"));
   const kpage = await kctx.newPage();
   await prepareView(kpage, "bom");
   await kpage.click("#btnOpenUpdate");

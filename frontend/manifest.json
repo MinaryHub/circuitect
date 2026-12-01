@@ -1,6 +1,6 @@
 {
-  "name": "PanelCraft AI — Control Panel Design Automation",
-  "short_name": "PanelCraft AI",
+  "name": "Circuitect — Control Panel Electrical Design",
+  "short_name": "Circuitect",
   "description": "Industrial electrical & control panel SSOT engineering platform: electrical sizing, BOM, PLC I/O, IEC 61082 schematics, 2D layout, EPLAN AML, and AI Copilot.",
   "id": "/",
   "start_url": "/",

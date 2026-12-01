@@ -1,4 +1,4 @@
-"""FastAPI entry point for PanelCraft AI v0.6 — single-user local workspace (no user accounts).
+"""FastAPI entry point for Circuitect v0.6 — single-user local workspace (no user accounts).
 
 Features:
 - Multi-organization workspaces (tenants) with an audit log attributed to the local operator
@@ -121,7 +121,7 @@ EXPORT_FORMATS = frozenset({
 })
 
 app = FastAPI(
-    title="PanelCraft AI — Industrial Control Panel Design API",
+    title="Circuitect — Industrial Control Panel Design API",
     description="Single-user local tool (no user accounts). Organizations/workspaces, projects, revisions and exports.",
     version=get_app_version(),
 )
@@ -203,7 +203,7 @@ def compute_full_design(
 ) -> ComputedDesign:
     """Execute full SSOT pipeline: PLC/I/O -> Sizing/IEC60909/60890/BOM -> 2D Layout & Wire Routing -> Rules -> Schematics."""
     tenant = get_tenant(project.tenant_id)
-    tenant_name = tenant.titleblock_company if tenant else "PanelCraft Organization"
+    tenant_name = tenant.titleblock_company if tenant else "Circuitect Organization"
     catalog = custom_catalog if custom_catalog is not None else list_custom_catalog(tenant_id=project.tenant_id)
     macros = custom_macros if custom_macros is not None else list_custom_macros(tenant_id=project.tenant_id)
     plc_modules, plc_channels, st_code = build_plc_and_io(project)
@@ -275,7 +275,7 @@ def health() -> dict[str, str]:
     db_info = get_db_info()
     return {
         "status": "ok",
-        "service": "panelcraft-ai",
+        "service": "circuitect",
         "version": get_app_version(),
         "db_backend": db_info["backend"],
         "mcp_endpoint": "/mcp",
@@ -593,13 +593,13 @@ def api_download_template(kind: str) -> Response:
         return Response(
             content=export_load_template_csv(),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": 'attachment; filename="PanelCraft_LoadSchedule_Template.csv"'},
+            headers={"Content-Disposition": 'attachment; filename="Circuitect_LoadSchedule_Template.csv"'},
         )
     if kind == "catalog_csv":
         return Response(
             content=export_catalog_template_csv(),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": 'attachment; filename="PanelCraft_CompanyCatalog_Template.csv"'},
+            headers={"Content-Disposition": 'attachment; filename="Circuitect_CompanyCatalog_Template.csv"'},
         )
     raise HTTPException(status_code=400, detail="Unsupported template kind.")
 

@@ -11,6 +11,12 @@ export function renderBomView(container, design) {
   const isKo = getLang() === "ko";
   const thm = s.thermal_analysis;
   const selChecks = s.selectivity_checks || [];
+  const INSTALL_LABELS = {
+    freestanding_all_open: isKo ? "자립형 (사방 개방)" : "Freestanding (all sides open)",
+    wall_mounted: isKo ? "벽부형 (후면 밀착)" : "Wall-mounted (rear covered)",
+    bayed_side_by_side: isKo ? "열반 연립형 (측면 밀착)" : "Bayed side-by-side",
+  };
+  const installLabel = (v) => INSTALL_LABELS[v] || v;
 
   const coordBadge = (st) => {
     if (st === "TOTAL") return `<span class="sev-badge sev-INFO" style="background:var(--ok-bg);color:var(--ok-green)">TOTAL</span>`;
@@ -107,7 +113,7 @@ export function renderBomView(container, design) {
           <div class="panel-header">
             <div>
               <h2 class="panel-title">${isKo ? "IEC 60890 정밀 열해석 · 냉각 용량 선정" : "IEC 60890 Precision Thermal & Cooling Analysis"}</h2>
-              <p class="panel-subtitle">${isKo ? `주위온도 ${project.settings.ambient_temp_c}°C → 목표 ${project.settings.max_internal_temp_c}°C 이하` : `Ambient ${project.settings.ambient_temp_c}°C → Target ≤ ${project.settings.max_internal_temp_c}°C`}${thm ? ` · ${thm.install_type}` : ""}</p>
+              <p class="panel-subtitle">${isKo ? `주위온도 ${project.settings.ambient_temp_c}°C → 목표 ${project.settings.max_internal_temp_c}°C 이하` : `Ambient ${project.settings.ambient_temp_c}°C → Target ≤ ${project.settings.max_internal_temp_c}°C`}${thm ? ` · ${esc(installLabel(thm.install_type))}` : ""}</p>
             </div>
             ${thm ? `<span class="tag-pill" style="background:${thm.cooling_mode === "PANEL_AC" ? "var(--warn-bg);color:var(--warn-amber)" : "var(--ok-bg);color:var(--ok-green)"}">${thm.cooling_mode}</span>` : ""}
           </div>
