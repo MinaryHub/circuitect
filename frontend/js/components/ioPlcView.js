@@ -4,6 +4,35 @@ import { api } from "../api.js";
 import { getLang, t } from "../i18n.js";
 import { esc, won } from "../util.js";
 
+/**
+ * Interlock requirement text and the last generated result, per project, so they
+ * survive re-renders (vendor/PLC switch, language change, tab changes) and reloads
+ * within the browser session.
+ */
+const interlockStore = new Map();
+const IL_SESSION_KEY = "circuitect_interlock";
+function loadInterlockState(projectId) {
+  if (!interlockStore.has(projectId)) {
+    try {
+      const all = JSON.parse(sessionStorage.getItem(IL_SESSION_KEY) || "{}");
+      if (all[projectId]) interlockStore.set(projectId, all[projectId]);
+    } catch {
+      // ignore
+    }
+  }
+  return interlockStore.get(projectId) || { req: "", res: null };
+}
+function saveInterlockState(projectId, st) {
+  interlockStore.set(projectId, st);
+  try {
+    const all = JSON.parse(sessionStorage.getItem(IL_SESSION_KEY) || "{}");
+    all[projectId] = st;
+    sessionStorage.setItem(IL_SESSION_KEY, JSON.stringify(all));
+  } catch {
+    // quota or private mode — the in-memory copy still works
+  }
+}
+
 export function renderIoPlcView(container, design, showToast) {
   const { project, plc_modules: modules, plc_channels: channels, plc_st_code: stCode } = design;
   const isKo = getLang() === "ko";
@@ -13,7 +42,7 @@ export function renderIoPlcView(container, design, showToast) {
       const pct = m.channels > 0 ? Math.round((m.used_channels / m.channels) * 100) : 100;
       const pillCls = m.module_type === "DI" ? "pill-di" : m.module_type === "DO" ? "pill-do" : m.module_type === "AI" ? "pill-ai" : m.module_type === "AO" ? "pill-ao" : "";
       return `
-        <div class="plc-slot">
+        <div class="plc-slot" data-slot="${esc(m.slot)}">
           <div class="plc-slot-head">
             <span>SLOT ${esc(m.slot)}</span>
             <span class="tag-pill ${pillCls}">${esc(m.module_type)}</span>
@@ -132,36 +161,31 @@ export function renderIoPlcView(container, design, showToast) {
   container.querySelectorAll("[data-il-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       txtReq.value = btn.dataset.ilPreset;
+      txtReq.dispatchEvent(new Event("input"));
     });
   });
 
-  container.querySelector("#btnGenInterlock").addEventListener("click", async () => {
-    const reqText = txtReq.value.trim();
-    if (!reqText) {
-      showToast(isKo ? "인터록 요구사항을 입력하거나 예시를 선택하세요." : "Please enter interlock requirements or select a preset.", "error");
-      return;
-    }
-    const btn = container.querySelector("#btnGenInterlock");
-    btn.disabled = true;
-    btn.textContent = t("btnGenerating");
-    try {
-      const res = await api.generateInterlock(project.id, reqText);
-      engTag.textContent = res.engine_used;
-      const alarmRows = res.alarms
-        .map(
-          (a) => `
+  const ilState = loadInterlockState(project.id);
+  if (ilState.req) txtReq.value = ilState.req;
+  txtReq.addEventListener("input", () => saveInterlockState(project.id, { ...loadInterlockState(project.id), req: txtReq.value }));
+
+  const showResult = (res) => {
+    engTag.textContent = res.engine_used;
+    const alarmRows = res.alarms
+      .map(
+        (a) => `
           <tr>
             <td class="mono" style="font-weight:700;color:var(--err-red)">${esc(a.alarm_code)}</td>
             <td>${esc(a.condition)}</td>
             <td>${esc(a.action)}</td>
             <td>${esc(a.reset_policy)}</td>
-            <td class="mono" style="font-size:11.5px">${a.related_io.join(", ") || "-"}</td>
+            <td class="mono" style="font-size:11.5px">${esc(a.related_io.join(", ")) || "-"}</td>
           </tr>`
-        )
-        .join("");
+      )
+      .join("");
 
-      outDiv.hidden = false;
-      outDiv.innerHTML = `
+    outDiv.hidden = false;
+    outDiv.innerHTML = `
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -177,24 +201,42 @@ export function renderIoPlcView(container, design, showToast) {
           </table>
         </div>
         <div>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
             <strong style="font-size:13px">FB_InterlockAndAlarm.st</strong>
+            <span class="muted">${isKo ? "I/O를 변경했다면 다시 생성하세요" : "Regenerate after changing I/O"}${res.generated_at ? ` · ${esc(res.generated_at)}` : ""}</span>
             <button id="btnDownloadIlSt" class="btn btn-secondary btn-sm" type="button">${isKo ? ".st 다운로드" : "Download .st"}</button>
           </div>
           <pre class="code-block" id="ilCodePre"></pre>
         </div>
       `;
-      outDiv.querySelector("#ilCodePre").textContent = res.st_code;
-      outDiv.querySelector("#btnDownloadIlSt").addEventListener("click", () => {
-        const blob = new Blob([res.st_code], { type: "text/plain;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${project.id}_FB_InterlockAndAlarm.st`;
-        a.click();
-        URL.revokeObjectURL(url);
-      });
-      showToast(isKo ? `ST 인터록 생성 완료 (${res.alarms.length}건)` : `Generated ST interlock block (${res.alarms.length} alarm rules).`);
+    outDiv.querySelector("#ilCodePre").textContent = res.st_code;
+    outDiv.querySelector("#btnDownloadIlSt").addEventListener("click", () => {
+      const blob = new Blob([res.st_code], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project.id}_FB_InterlockAndAlarm.st`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  };
+  if (ilState.res) showResult(ilState.res);
+
+  container.querySelector("#btnGenInterlock").addEventListener("click", async () => {
+    const reqText = txtReq.value.trim();
+    if (!reqText) {
+      showToast(isKo ? "인터록 요구사항을 입력하거나 예시를 선택하세요." : "Please enter interlock requirements or select a preset.", "error");
+      return;
+    }
+    const btn = container.querySelector("#btnGenInterlock");
+    btn.disabled = true;
+    btn.textContent = t("btnGenerating");
+    try {
+      const res = await api.generateInterlock(project.id, reqText);
+      res.generated_at = new Date().toLocaleTimeString(isKo ? "ko-KR" : "en-US", { hour: "2-digit", minute: "2-digit" });
+      saveInterlockState(project.id, { req: txtReq.value, res });
+      showResult(res);
+      showToast(isKo ? `ST 인터록 생성 완료 (${res.alarms.length}건)` : `Generated ST interlock block (${res.alarms.length} alarm rules).`, "success");
     } catch (err) {
       showToast(err.message, "error");
     } finally {
@@ -242,7 +284,11 @@ export function renderIoPlcView(container, design, showToast) {
   };
 
   filterEl.addEventListener("change", renderRows);
-  searchEl.addEventListener("input", renderRows);
+  let searchTimer = null;
+  searchEl.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(renderRows, 150);
+  });
   renderRows();
 
   container.querySelector("#btnCopySt").addEventListener("click", async () => {

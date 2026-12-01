@@ -19,6 +19,7 @@ from typing import Optional
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -174,6 +175,48 @@ class LanguageMiddleware:
 
 
 app.add_middleware(LanguageMiddleware)
+
+
+class StaticCacheMiddleware:
+    """Cache headers for the web UI's static files (pure ASGI).
+
+    Icons rarely change → cache for a week. App code/CSS/HTML use ``no-cache`` so the
+    browser always revalidates (cheap 304 via ETag) and never runs stale code.
+    """
+
+    LONG = b"public, max-age=604800"
+    REVALIDATE = b"no-cache"
+
+    def __init__(self, asgi_app) -> None:
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("method") not in ("GET", "HEAD"):
+            await self.app(scope, receive, send)
+            return
+        path: str = scope.get("path", "")
+        if path.startswith("/icons/"):
+            policy = self.LONG
+        elif path == "/" or path.startswith(("/js/", "/styles/")) or path in ("/manifest.json", "/sw.js"):
+            policy = self.REVALIDATE
+        else:
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_cache(message) -> None:
+            if message["type"] == "http.response.start" and message.get("status") == 200:
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() != b"cache-control"]
+                headers.append((b"cache-control", policy))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_cache)
+
+
+app.add_middleware(StaticCacheMiddleware)
+# Design payloads are large, highly repetitive JSON/SVG (8.8 MB → ~450 KB for a
+# 400-load project); compress everything above 1 KB.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 @app.on_event("startup")

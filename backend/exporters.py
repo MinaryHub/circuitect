@@ -6,12 +6,12 @@ import csv
 import io
 import uuid
 import xml.etree.ElementTree as ET
-from xml.dom import minidom
 
 from backend.engine.layout import export_layout_dxf
 from backend.engine.schematic import export_dxf
 from backend.i18n import tr
 from backend.models import ComputedDesign
+from backend.xmlutil import pretty_xml
 
 
 def export_bom_csv(design: ComputedDesign) -> str:
@@ -170,9 +170,7 @@ def export_eplan_aml(design: ComputedDesign) -> str:
         _add_attr(ce, "Height", str(comp.h_mm), "mm")
         _add_attr(ce, "Depth", str(comp.d_mm), "mm")
 
-    rough = ET.tostring(caex, encoding="utf-8")
-    pretty = minidom.parseString(rough).toprettyxml(indent="  ", encoding="utf-8")
-    return pretty.decode("utf-8")
+    return pretty_xml(caex)
 
 
 def export_plcopen_xml(design: ComputedDesign) -> str:
@@ -215,8 +213,7 @@ def export_plcopen_xml(design: ComputedDesign) -> str:
         dx = ET.SubElement(doc, "xhtml", {"xmlns": "http://www.w3.org/1999/xhtml"})
         dx.text = f"{ch.signal_name} ({ch.terminal_tag} / {ch.wire_number})"
 
-    rough = ET.tostring(proj, encoding="utf-8")
-    return minidom.parseString(rough).toprettyxml(indent="  ", encoding="utf-8").decode("utf-8")
+    return pretty_xml(proj)
 
 
 def export_fat_checklist_md(design: ComputedDesign) -> str:

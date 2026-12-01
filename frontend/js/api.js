@@ -10,6 +10,18 @@ export class ApiError extends Error {
   }
 }
 
+/** Turn a FastAPI/pydantic 422 entry into a readable message, e.g. "Row 3 · quantity: …". */
+function formatValidationIssue(d) {
+  const loc = (d.loc || []).filter((x) => x !== "body");
+  const ko = getLang() === "ko";
+  let where = loc.join(".");
+  if (loc[0] === "loads" && Number.isInteger(loc[1])) {
+    where = `${ko ? `${loc[1] + 1}번째 행` : `Row ${loc[1] + 1}`}${loc[2] ? ` · ${loc.slice(2).join(".")}` : ""}`;
+  }
+  const msg = String(d.msg || "").replace(/^Value error, /, "");
+  return where ? `${where}: ${msg}` : msg;
+}
+
 async function request(url, options = {}) {
   const isFormData = options.body instanceof FormData;
   const headers = {
@@ -35,7 +47,7 @@ async function request(url, options = {}) {
       const parsed = JSON.parse(msg);
       if (parsed.detail) {
         msg = Array.isArray(parsed.detail)
-          ? parsed.detail.map((d) => `${(d.loc || []).slice(1).join(".")}: ${d.msg}`).join("; ")
+          ? parsed.detail.map(formatValidationIssue).join("; ")
           : String(parsed.detail);
       }
     } catch {

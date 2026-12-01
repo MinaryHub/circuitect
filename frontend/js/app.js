@@ -217,7 +217,7 @@ async function renderActiveView({ keepState = true } = {}) {
         renderLayoutView(elViewContainer, state.design, handleReloadDesign, showToast);
         break;
       case "verify":
-        renderVerifyView(elViewContainer, state.design);
+        renderVerifyView(elViewContainer, state.design, navigateToTarget);
         break;
       case "revisions":
         await renderRevisionsView(elViewContainer, state.design, handleReloadDesign, showToast, isCurrent);
@@ -230,8 +230,7 @@ async function renderActiveView({ keepState = true } = {}) {
   if (seq === renderSeq) restoreViewState(elViewContainer, viewState);
 }
 
-function switchTab(tab, { focus = false } = {}) {
-  if (!TABS.includes(tab)) return;
+function setActiveTab(tab, { focus = false } = {}) {
   state.activeTab = tab;
   document.querySelectorAll(".nav-item").forEach((b) => {
     const on = b.dataset.tab === tab;
@@ -241,8 +240,50 @@ function switchTab(tab, { focus = false } = {}) {
     if (on && focus) b.focus();
   });
   if (location.hash !== `#${tab}`) history.replaceState(null, "", `#${tab}`);
+}
+
+function switchTab(tab, { focus = false } = {}) {
+  if (!TABS.includes(tab)) return Promise.resolve();
+  setActiveTab(tab, { focus });
   window.scrollTo({ top: 0 });
-  renderActiveView({ keepState: false });
+  return renderActiveView({ keepState: false });
+}
+
+/**
+ * Jump from a verification finding to the thing it is about:
+ * a load row, a mounted device on the 2D plate, a PLC rack slot, or the enclosure.
+ */
+async function navigateToTarget(target) {
+  if (!state.design || !target) return;
+  const tgt = String(target).trim();
+  const load = state.design.project.loads.find((l) => l.tag === tgt);
+  const slot = /^PLC Slot (\d+)$/i.exec(tgt);
+  const onPlate = (state.design.panel_layout?.components || []).some((c) => c.tag === tgt);
+  let tab = "loads";
+  let selector = null;
+  if (load) selector = `tr[data-row="${CSS.escape(load.id)}"]`;
+  else if (slot) {
+    tab = "io";
+    selector = `.plc-slot[data-slot="${slot[1]}"]`;
+  } else if (/^PLC$/i.test(tgt)) {
+    tab = "io";
+    selector = ".plc-rack";
+  } else if (onPlate) {
+    tab = "layout";
+    selector = `.layout-comp[data-device="${CSS.escape(tgt)}"]`;
+  } else if (tgt.startsWith("=")) {
+    tab = "bom";
+    selector = "#thermalPanel";
+  }
+  await switchTab(tab);
+  const el = selector && elViewContainer.querySelector(selector);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.remove("flash-highlight");
+  void el.getBoundingClientRect(); // restart the animation
+  el.classList.add("flash-highlight");
+  setTimeout(() => el.classList.remove("flash-highlight"), 2600);
+  if (load) el.querySelector('[data-field="tag"]')?.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -273,7 +314,7 @@ function projectLabel(p) {
   return `${p.name} (${p.id})`;
 }
 
-async function refreshProjectList(selectId = null) {
+async function refreshProjectList(selectId = null, preloadedDesign = null) {
   state.projects = await api.listProjects(state.activeTenantId);
   elProjectSelect.innerHTML = state.projects
     .map((p) => `<option value="${esc(p.id)}">${esc(projectLabel(p))}</option>`)
@@ -288,7 +329,7 @@ async function refreshProjectList(selectId = null) {
     state.projects[0]?.id;
   if (targetId) {
     elProjectSelect.value = targetId;
-    await loadProject(targetId);
+    await loadProject(targetId, preloadedDesign?.project?.id === targetId ? preloadedDesign : null);
   } else {
     state.design = null;
     elSummaryStrip.innerHTML = "";
@@ -296,13 +337,14 @@ async function refreshProjectList(selectId = null) {
   }
 }
 
-async function loadProject(projectId) {
+async function loadProject(projectId, preloadedDesign = null) {
   setSyncState(true);
   try {
     state.activeProjectId = projectId;
     state.workingProject = null;
     safeStorage.set(LAST_PROJECT_KEY, projectId);
-    state.design = await api.getDesign(projectId);
+    // Reuse a design the server just computed (e.g. from a save) instead of recomputing it.
+    state.design = preloadedDesign || (await api.getDesign(projectId));
     await renderActiveView({ keepState: false });
   } catch (err) {
     showToast(err.message, "error");
@@ -571,8 +613,10 @@ copilotModal.querySelectorAll("[data-preset]").forEach((chip) => {
 async function createDraftFromParsed(parsed, okMsg) {
   const savedDesign = await api.saveProject(parsed.suggested_project);
   closeModal(copilotModal);
-  await refreshProjectList(savedDesign.project.id);
-  switchTab("loads");
+  setActiveTab("loads");
+  window.scrollTo({ top: 0 });
+  // One save (which already computes the design) + one project list → a single render.
+  await refreshProjectList(savedDesign.project.id, savedDesign);
   showToast(okMsg, "success");
 }
 

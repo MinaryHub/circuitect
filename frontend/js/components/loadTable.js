@@ -19,6 +19,44 @@ function getStandardMacros() {
   return standardMacrosPromise;
 }
 
+// Company catalog and company .ema macros only change through this view, so cache them
+// per organization and refetch only after this view mutates them (not on every edit).
+const tenantDataCache = new Map();
+function getTenantData(tenantId) {
+  if (!tenantDataCache.has(tenantId)) {
+    const p = Promise.all([api.listCustomCatalog(tenantId), api.listCustomMacros(tenantId)]).then(([catalog, macros]) => ({
+      catalog,
+      macros,
+    }));
+    p.catch(() => tenantDataCache.delete(tenantId));
+    tenantDataCache.set(tenantId, p);
+  }
+  return tenantDataCache.get(tenantId);
+}
+function invalidateTenantData(tenantId) {
+  tenantDataCache.delete(tenantId);
+}
+
+// Client-side limits mirror the backend model (backend/models.py LoadUnit).
+const MAX_QTY = 1000;
+function validateCell(field, raw) {
+  const n = Number(raw);
+  const isKo = getLang() === "ko";
+  if (field === "quantity") {
+    if (String(raw).trim() === "" || !Number.isInteger(n) || n < 1 || n > MAX_QTY)
+      return isKo ? `수량은 1~${MAX_QTY} 사이의 정수여야 합니다.` : `Quantity must be a whole number from 1 to ${MAX_QTY}.`;
+  } else if (field === "power_kw") {
+    if (String(raw).trim() === "" || !Number.isFinite(n) || n < 0 || n > 10000)
+      return isKo ? "용량(kW)은 0~10000 사이여야 합니다." : "Power must be between 0 and 10,000 kW.";
+  } else if (field === "cable_length_m") {
+    if (String(raw).trim() === "" || !Number.isFinite(n) || n < 1 || n > 2000)
+      return isKo ? "케이블 길이는 1~2000 m 사이여야 합니다." : "Cable length must be between 1 and 2,000 m.";
+  } else if (field === "tag") {
+    if (!String(raw).trim()) return isKo ? "태그를 입력하세요." : "Tag cannot be empty.";
+  }
+  return null;
+}
+
 function readDetailsState() {
   try {
     return JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
@@ -67,10 +105,9 @@ function wireDropzone(zone, input) {
 export async function renderLoadsView(container, design, onUpdateProject, onReloadDesign, showToast, isCurrent = () => true) {
   const { project, load_calculations } = design;
   const calcMap = new Map(load_calculations.map((c) => [c.unit_id, c]));
-  const [customCatalog, macros, customMacros] = await Promise.all([
-    api.listCustomCatalog(project.tenant_id),
+  const [{ catalog: customCatalog, macros: customMacros }, macros] = await Promise.all([
+    getTenantData(project.tenant_id),
     getStandardMacros(),
-    api.listCustomMacros(project.tenant_id),
   ]);
   if (!isCurrent()) return;
   const isKo = getLang() === "ko";
@@ -123,8 +160,8 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
                 : '<span class="muted">DC24V</span>'
             }
           </td>
-          <td class="num"><input class="input-inline num" type="number" min="1" max="128" ${fieldAttrs("quantity")} value="${esc(u.quantity)}" style="width:58px" aria-label="${esc(t("thQty"))}" /></td>
-          <td class="num"><input class="input-inline num" type="number" min="1" max="200" ${fieldAttrs("cable_length_m")} value="${esc(u.cable_length_m)}" style="width:60px" aria-label="${esc(t("thCable"))}" /></td>
+          <td class="num"><input class="input-inline num" type="number" min="1" max="1000" step="1" ${fieldAttrs("quantity")} value="${esc(u.quantity)}" style="width:58px" aria-label="${esc(t("thQty"))}" /></td>
+          <td class="num"><input class="input-inline num" type="number" min="1" max="2000" ${fieldAttrs("cable_length_m")} value="${esc(u.cable_length_m)}" style="width:60px" aria-label="${esc(t("thCable"))}" /></td>
           <td>${optCell}</td>
           <td class="num">${calc ? `${esc(calc.rated_current_a)} A` : "-"}</td>
           <td class="num">${calc ? (isUL ? `${esc(calc.wire_sq)}SQ / ${esc(calc.wire_awg)}` : `${esc(calc.wire_sq)} SQ`) : "-"}</td>
@@ -486,6 +523,7 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
         return;
       }
       try {
+        invalidateTenantData(project.tenant_id);
         await api.saveCustomMacro({
           tenant_id: project.tenant_id,
           macro_code,
@@ -514,6 +552,7 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
     btn.addEventListener("click", async () => {
       if (!(await confirmDialog(t("confirmDeleteMacro"), { okLabel: t("btnDelete"), danger: true }))) return;
       try {
+        invalidateTenantData(project.tenant_id);
         await api.deleteCustomMacro(btn.dataset.delMacro);
         showToast(isKo ? "사내 매크로 매핑을 삭제했습니다." : "Deleted custom EPLAN macro mapping.", "success");
         await onReloadDesign();
@@ -554,6 +593,7 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
         return;
       }
       try {
+        invalidateTenantData(project.tenant_id);
         const res = await api.importCatalogFile(file, project.tenant_id);
         showToast(isKo ? `사내 부품 DB ${res.imported_count}건 등록 완료` : `Registered ${res.imported_count} custom catalog items.`, "success");
         await onReloadDesign();
@@ -568,6 +608,7 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
     btnClear.addEventListener("click", async () => {
       if (!(await confirmDialog(t("confirmClearCatalog"), { okLabel: t("btnReset"), danger: true }))) return;
       try {
+        invalidateTenantData(project.tenant_id);
         await api.deleteCustomCatalogItem("__ALL__", project.tenant_id);
         showToast(isKo ? "사내 부품 DB를 초기화했습니다." : "Cleared custom company catalog.", "success");
         await onReloadDesign();
@@ -581,6 +622,7 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
     btn.addEventListener("click", async () => {
       try {
         // Pass tenant scope explicitly so deletes never hit another org's catalog.
+        invalidateTenantData(project.tenant_id);
         await api.deleteCustomCatalogItem(btn.dataset.delCat, project.tenant_id);
         await onReloadDesign();
       } catch (err) {
@@ -611,6 +653,18 @@ export async function renderLoadsView(container, design, onUpdateProject, onRelo
       const loadId = el.dataset.idx;
       const field = el.dataset.field;
       const raw = el.type === "checkbox" ? el.checked : el.value;
+      if (typeof raw !== "boolean") {
+        const problem = validateCell(field, raw);
+        el.classList.toggle("is-invalid", Boolean(problem));
+        el.setAttribute("aria-invalid", problem ? "true" : "false");
+        if (problem) {
+          el.title = problem;
+          const tag = project.loads.find((l) => l.id === loadId)?.tag || "";
+          showToast(`${tag ? tag + " · " : ""}${problem}`, "error");
+          return; // keep the user's value in the cell so they can correct it
+        }
+        el.removeAttribute("title");
+      }
       onUpdateProject(
         (p) => {
           const item = p.loads.find((l) => l.id === loadId);

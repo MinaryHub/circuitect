@@ -1307,3 +1307,23 @@ details.panel-collapsible:not([open]) > summary { border-bottom: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Verification → jump-to-target links and the highlight they trigger */
+.target-link {
+  border: none; background: var(--accent-blue-soft); color: var(--accent-blue);
+  font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 4px; cursor: pointer;
+}
+.target-link:hover { background: hsl(221, 90%, 90%); text-decoration: underline; }
+@keyframes flash-ring {
+  0%, 60% { box-shadow: 0 0 0 3px hsla(38, 95%, 50%, 0.9); background-color: hsla(45, 100%, 88%, 0.9); }
+  100% { box-shadow: 0 0 0 3px transparent; background-color: transparent; }
+}
+.flash-highlight { animation: flash-ring 2.4s ease-out; }
+tr.flash-highlight > td { animation: flash-ring 2.4s ease-out; }
+.layout-comp.flash-highlight { animation: none; }
+.layout-comp.flash-highlight rect { stroke: hsl(38, 95%, 50%) !important; stroke-width: 5 !important; }
+
+/* Inline cell validation */
+.input-inline.is-invalid, .input.is-invalid {
+  border-color: var(--err-red) !important; background: var(--err-red-soft) !important;
+}

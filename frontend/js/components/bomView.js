@@ -109,7 +109,7 @@ export function renderBomView(container, design) {
           </div>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="thermalPanel">
           <div class="panel-header">
             <div>
               <h2 class="panel-title">${isKo ? "IEC 60890 정밀 열해석 · 냉각 용량 선정" : "IEC 60890 Precision Thermal & Cooling Analysis"}</h2>

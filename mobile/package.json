@@ -1,6 +1,6 @@
 {
   "name": "circuitect-mobile",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Circuitect Android APK / AAB mobile & tablet packaging via Capacitor",
   "scripts": {
     "cap:add:android": "npx cap add android",

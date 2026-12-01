@@ -1,5 +1,5 @@
 /** Circuitect Service Worker — offline app shell (network-first) for Android/Desktop PWA installs */
-const CACHE_NAME = "circuitect-v0.9.0";
+const CACHE_NAME = "circuitect-v0.9.1";
 const SHELL_ASSETS = [
   "/",
   "/styles/app.css",

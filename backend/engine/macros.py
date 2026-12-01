@@ -125,7 +125,6 @@ def generate_eplan_ema_xml(
     Returns (filename, xml_content).
     """
     import xml.etree.ElementTree as ET
-    from xml.dom import minidom
 
     custom_by_file = {m.eplan_file: m for m in (custom_macros or [])}
     selected_calcs = [c for c in calcs if not target_macro_file or c.eplan_macro == target_macro_file]
@@ -200,7 +199,9 @@ def generate_eplan_ema_xml(
                 resolved = resolved.replace("{" + ck + "}", cv)
             ET.SubElement(vs, "Value", {"Variable": var_name}).text = resolved
 
-    pretty = minidom.parseString(ET.tostring(root, encoding="utf-8")).toprettyxml(indent="  ", encoding="utf-8").decode("utf-8")
+    from backend.xmlutil import pretty_xml
+
+    pretty = pretty_xml(root)
     safe_fname = macro_name.replace("\\", "/").split("/")[-1]
     if not safe_fname.lower().endswith(".ema"):
         safe_fname += ".ema"

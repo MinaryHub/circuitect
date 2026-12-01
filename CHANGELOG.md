@@ -2,6 +2,17 @@
 
 All notable changes to **Circuitect** (formerly PanelCraft AI) are documented in this file.
 
+## [0.9.1] - 2026-12-01
+### Performance
+- **Compressed API responses** (GZip): a 400-load project's design payload goes from 8.9 MB to ~400 KB on the wire; static files get `Cache-Control` (icons cached a week, app code revalidated via ETag).
+- **EPLAN AML / PLCopen / .ema XML** written with `ElementTree.indent` instead of a minidom round-trip: AML export 1.3 s → 0.4 s and full ZIP 1.7 s → 0.6 s on a 400-load project (output semantically identical).
+- No more refetching of the company catalog and .ema macros on every edit (cached per organization, refreshed after changes); an AI draft is computed and rendered once instead of twice; I/O search is debounced.
+
+### Improved
+- Load-table cells are validated before saving (quantity 1–1000, power, cable length, empty tag): the bad cell is highlighted with a clear message and keeps the typed value; remaining server validation errors read "Row 3 · quantity: …".
+- The generated PLC interlock (requirement text, alarm table and ST code) is kept per project for the browser session — it no longer disappears when switching vendor/PLC, language or tabs.
+- Verification findings link to their target: a load row, PLC rack slot, mounted device or the enclosure thermal panel, which is highlighted on arrival.
+
 ## [0.9.0] - 2026-11-30
 ### Changed
 - **Renamed PanelCraft AI → Circuitect** (Circuit + Architect). App/window titles, installers (`ai.circuitect.desktop`, `ai.circuitect.app`), MCP server (`circuitect-mcp`, `circuitect://` resources), export file names and drawing title blocks. Backward compatible: legacy `PANELCRAFT_*` environment variables, an existing `panelcraft.db`, `panelcraft://` MCP URIs and saved browser preferences keep working.
